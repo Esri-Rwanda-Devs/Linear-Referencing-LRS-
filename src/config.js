@@ -387,6 +387,17 @@ export const VALUE_COLORS = {
   },
 };
 
+/**
+ * RLRS strip chart and map: shade of a *paved* pavement segment by its pavement
+ * type (falls back to surface type). Asphalt / bituminous = solid black,
+ * concrete = near-gray so it stands apart. Anything else paved keeps
+ * VALUE_COLORS[10].colors.paved.
+ */
+export const PAVED_TYPE_SHADES = [
+  { key: "paved concrete", match: /concrete|cement|jrcp/i, color: "#7c8088" },
+  { key: "paved asphalt", match: /asphalt|bitum/i, color: "#000000" },
+];
+
 /** Drainage analysis: type (LHS+RHS) or condition (LHS+RHS). */
 export const DRAINAGE_FIELDS = {
   type: {

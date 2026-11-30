@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ADMIN, BUILDING_FOOTPRINT_URL, LAND_PRICE_URL, GEOCODE_KEY, GEOCODE_URL, LRS_LAYER_DEFS, PARCEL_MIN_SCALE, PARCEL_SERVICES, PARCELS_ROOT, VALUE_COLORS, WATER } from "../../../config";
+import { ADMIN, BUILDING_FOOTPRINT_URL, LAND_PRICE_URL, GEOCODE_KEY, GEOCODE_URL, LRS_LAYER_DEFS, PARCEL_MIN_SCALE, PAVED_TYPE_SHADES, PAVEMENT_LAYER_ID, PARCEL_SERVICES, PARCELS_ROOT, VALUE_COLORS, WATER } from "../../../config";
 import { distanceToPathM, insertOnPath, pathLengthM, pointInRing, rectangleRing, simplifyRing } from "../../cost/utils/corridor";
 import { flattenPaths, haversineKm, locateOnRoute, pointAtMeasure, sliceVertices, toLonLat } from "../../analysis/utils/geometry";
-import { ACCIDENT_LAYER, accidentInLastMonth, accidentTime, featuresForRoute, hotspotSpans, lineTone, loadLayerInExtent, loadRoadsInExtent, prepareRoads, routeKey, segmentAccidents, signInToLrs } from "../services/lrsService";
+import { ACCIDENT_LAYER, accidentInLastMonth, accidentTime, featuresForRoute, hotspotSpans, inHotspot, lineTone, loadLayerInExtent, loadRoadsInExtent, prepareRoads, routeHotspots, routeKey, segmentAccidents, signInToLrs } from "../services/lrsService";
 import { PMS_COLORS } from "../../pavement/pms";
 import { markerSymbol } from "../icons";
 
@@ -387,7 +387,10 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
           type: "unique-value",
           field: "tone",
           defaultSymbol: line(def.color),
-          uniqueValueInfos: Object.entries(rule.colors).map(([value, color]) => ({ value: String(value), symbol: line(color) })),
+          uniqueValueInfos: [
+            ...Object.entries(rule.colors).map(([value, color]) => ({ value: String(value), symbol: line(color) })),
+            ...(def.id === PAVEMENT_LAYER_ID ? PAVED_TYPE_SHADES.map((shade) => ({ value: shade.key, symbol: line(shade.color) })) : []),
+          ],
         };
       };
       const symbolFor = (def) => {
@@ -476,9 +479,24 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
           symbol: new SimpleLineSymbol({ color: span.ink, width: 4.5, cap: "round", join: "round" }),
         }));
       };
+      let hiddenAccidentKey = "";
+      /** Accidents inside a red/yellow 1 km section are drawn by the section, not as points. */
+      const hideAccidentPoints = (oids) => {
+        const index = LRS_LAYER_DEFS.findIndex((def) => def.id === ACCIDENT_LAYER);
+        const layer = index >= 0 ? lrsLayers[index] : null;
+        const list = [...oids].filter((oid) => Number.isFinite(oid)).sort((a, b) => a - b);
+        hiddenAccidentKey = list.join(",");
+        if (!layer || layer === "pending") return;
+        const where = hiddenAccidentKey ? `oid NOT IN (${hiddenAccidentKey})` : null;
+        if ((layer.definitionExpression || null) !== where) layer.definitionExpression = where;
+      };
       const paintHotspots = () => {
         hotspotLayer.removeAll();
-        if ((hiddenRef.current || []).includes(ACCIDENT_LAYER)) return;
+        if ((hiddenRef.current || []).includes(ACCIDENT_LAYER)) {
+          hideAccidentPoints([]);
+          return;
+        }
+        const hiddenOids = new Set();
         const box = geographicExtent();
         const nearby = box && Math.abs(box.xmax - box.xmin) <= 0.6 && roadLines.length;
         const activeKey = routeRef.current?.id ? routeKey(routeRef.current.id) : "";
@@ -496,19 +514,27 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
             if (!hit || (best && hit.distanceKm >= best.distanceKm)) return;
             best = { index, measure: hit.measure, distanceKm: hit.distanceKm };
           });
-          if (best) located[best.index].push(best.measure);
+          const oid = Number(feature.attributes?.OBJECTID ?? feature.attributes?.objectid);
+          if (best) located[best.index].push({ measure: best.measure, oid });
         });
-        located.forEach((measures, index) => {
+        located.forEach((hits, index) => {
           const line = roadLines[index];
-          hotspotSpans(measures).forEach((span) => drawSpan(line.vertices, line.measures, span));
+          const lengthKm = line.measures[line.measures.length - 1];
+          const spans = hotspotSpans(hits.map((hit) => hit.measure), lengthKm);
+          spans.forEach((span) => drawSpan(line.vertices, line.measures, span));
+          hits.forEach((hit) => {
+            if (inHotspot(spans, hit.measure, lengthKm)) hiddenOids.add(hit.oid);
+          });
         });
         const active = routeRef.current;
         if (active?.vertices?.length) {
-          const measures = (eventsRef.current || [])
-            .filter((item) => item.layerId === ACCIDENT_LAYER && accidentInLastMonth(item.occurred))
-            .map((item) => item.measure);
-          hotspotSpans(measures).forEach((span) => drawSpan(active.vertices, active.measures, span));
+          const { spans, hiddenIds } = routeHotspots(eventsRef.current, active.lengthKm);
+          spans.forEach((span) => drawSpan(active.vertices, active.measures, span));
+          (eventsRef.current || []).forEach((item) => {
+            if (hiddenIds.has(item.id)) hiddenOids.add(Number(item.oid));
+          });
         }
+        hideAccidentPoints(hiddenOids);
       };
       const accidentBoxes = [];
       const boxHolds = (item, extent) => item.xmin <= extent.xmin && item.ymin <= extent.ymin && item.xmax >= extent.xmax && item.ymax >= extent.ymax;
@@ -606,6 +632,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
           listMode: "hide",
           visible: !(hiddenRef.current || []).includes(def.id),
           featureEffect: def.showAll ? null : effectFor(),
+          definitionExpression: def.id === ACCIDENT_LAYER && hiddenAccidentKey ? `oid NOT IN (${hiddenAccidentKey})` : null,
         });
         lrsLayers[index] = featureLayer;
         const aboveRoute = map.layers.indexOf(overlay) + 1;

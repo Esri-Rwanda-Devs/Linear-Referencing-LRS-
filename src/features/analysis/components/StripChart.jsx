@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { GROUPS, LRS_LAYER_DEFS, VALUE_COLORS } from "../../../config";
-import { segmentAccidents } from "../../mapping/services/lrsService";
+import { ACCIDENT_LAYER, routeHotspots, segmentAccidents } from "../../mapping/services/lrsService";
 import { iconUrl } from "../../mapping/icons";
 
 const ROW_H = 28;
@@ -60,11 +60,13 @@ const MIN_CHARS = 6;
 
 /** True for colours dark enough to need white label text. */
 function isDark(color) {
-  const hex = typeof color === "string" && /^#([0-9a-f]{6})$/i.exec(color);
+  const hex = typeof color === "string" && /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color);
   if (!hex) return false;
   const n = parseInt(hex[1], 16);
+  const alpha = hex[2] ? parseInt(hex[2], 16) / 255 : 1;
   const luminance = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  return luminance < 0.5;
+  // Translucent colours are judged as drawn over the light chart background.
+  return luminance * alpha + (1 - alpha) < 0.5;
 }
 
 /** Returns the label that fits in maxPx, or "" when it would be squeezed below a readable length. */
@@ -122,9 +124,10 @@ function valueColorsOf(bucket) {
   if (bucket.values) return bucket.values;
   const byName = new Map();
   bucket.spans.forEach((item) => {
-    const entry = byName.get(item.name) || { name: item.name, color: item.color, km: 0 };
+    const key = `${item.name}|${item.color}`;
+    const entry = byName.get(key) || { key, name: item.name, color: item.color, km: 0 };
     entry.km += Math.max(0, item.to - item.from);
-    byName.set(item.name, entry);
+    byName.set(key, entry);
   });
   bucket.values = [...byName.values()].sort((a, b) => b.km - a.km);
   return bucket.values;
@@ -146,6 +149,12 @@ function ValueLegend() {
           ))}
         </span>
       ))}
+      <span className="value-legend-group">
+        <b>Accidents per km (last month)</b>
+        <span className="value-legend-chip"><i style={{ background: "#dc2626" }} />Above 15</span>
+        <span className="value-legend-chip"><i style={{ background: "#facc15" }} />5 to 15</span>
+        <span className="value-legend-chip"><i style={{ background: "#94a3b8" }} />Under 5 · points</span>
+      </span>
     </div>
   );
 }
@@ -404,12 +413,16 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
         drawn.push({ item, x, lane, hidden: 0 });
       });
 
+      const hotspots = row.layerId === ACCIDENT_LAYER
+        ? routeHotspots((byLayer.get(row.layerId) || { points: [] }).points, route?.lengthKm).spans.filter((span) => span.to >= from && span.from <= to)
+        : [];
+
       let labelEnd = -Infinity;
       return (
         <g key={`${row.group}-${row.title}`}>
           {row.kind === "line" && !row.route && valueColorsOf(byLayer.get(row.layerId)).length > 0
             ? valueColorsOf(byLayer.get(row.layerId)).slice(0, 4).map((value, chip) => (
-              <rect key={value.name} x={7 + chip * 3.5} y={yMid - 4} width="3.5" height="8" fill={value.color} />
+              <rect key={value.key || value.name} x={7 + chip * 3.5} y={yMid - 4} width="3.5" height="8" fill={value.color} />
             ))
             : <ChartSymbol shape={row.shape} color={row.color} x={14} y={yMid} size={1} />}
           <text x="28" y={yMid + 4} fill="var(--chart-label)" fontSize="12.5">{row.title}</text>
@@ -418,6 +431,21 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
             {row.layerId === 14 && (
               <rect x={labelW} y={y + 1} width={Math.max(0, right - labelW)} height={Math.max(4, layerH - 2)} fill={VALUE_COLORS[14].colors[0]} />
             )}
+            {hotspots.map((span) => {
+              const x1 = clampX(xOf(span.from));
+              const x2 = clampX(xOf(span.to));
+              const text = fitText(`${span.count} accidents`, x2 - x1 - 8, charW * 0.85);
+              return (
+                <g key={`hot-${span.bin}`} pointerEvents="none">
+                  <rect x={x1} y={y + 1} width={Math.max(1.5, x2 - x1)} height={Math.max(4, layerH - 2)} fill={span.color} opacity={span.level === "high" ? 0.55 : 0.6} />
+                  <rect x={x1} y={y + layerH - 5} width={Math.max(1.5, x2 - x1)} height="4" fill={span.color} />
+                  {text && (
+                    <text x={x2 - 4} y={y + 10} textAnchor="end" fontSize={labelFont * 0.8} fontWeight="700" fill={span.level === "high" ? "#7f1d1d" : "#713f12"}
+                      stroke="var(--chart-halo)" strokeWidth="2.5" strokeLinejoin="round" paintOrder="stroke">{text}</text>
+                  )}
+                </g>
+              );
+            })}
             {runs.map((run, runIndex) => {
               const x1 = clampX(xOf(run.from));
               const x2 = clampX(xOf(run.to));
