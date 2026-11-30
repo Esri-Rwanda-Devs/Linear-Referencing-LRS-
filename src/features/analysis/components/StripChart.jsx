@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
-import { GROUPS, LRS_LAYER_DEFS, VALUE_COLORS } from "../../../config";
+import { ACCIDENT_WINDOW_LABEL, GROUPS, LRS_LAYER_DEFS, VALUE_COLORS } from "../../../config";
 import { ACCIDENT_LAYER, routeHotspots, segmentAccidents } from "../../mapping/services/lrsService";
 import { iconUrl } from "../../mapping/icons";
 
@@ -150,7 +150,7 @@ function ValueLegend() {
         </span>
       ))}
       <span className="value-legend-group">
-        <b>Accidents per km (last month)</b>
+        <b>{`Accidents per km (${ACCIDENT_WINDOW_LABEL})`}</b>
         <span className="value-legend-chip"><i style={{ background: "#dc2626" }} />Above 15</span>
         <span className="value-legend-chip"><i style={{ background: "#facc15" }} />5 to 15</span>
         <span className="value-legend-chip"><i style={{ background: "#94a3b8" }} />Under 5 · points</span>

@@ -1,4 +1,5 @@
 import {
+  ACCIDENT_WINDOW_DAYS,
   ADMIN,
   DRAINAGE_FIELDS,
   EDIT_ROLE_PATTERN,
@@ -3254,7 +3255,7 @@ function eventRecord(
   };
 }
 
-const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+const ACCIDENT_WINDOW_MS = ACCIDENT_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 export const ACCIDENT_LAYER =
   LRS_LAYER_DEFS.find((def) => /accident/i.test(def.title))?.id ?? 19;
 const HOTSPOT_KM = 1;
@@ -3297,8 +3298,10 @@ export function accidentTime(attributes) {
   return occurredAt(attributes);
 }
 
+/** True when an accident at this time counts (ACCIDENT_WINDOW_DAYS = 0 counts every accident). */
 export function accidentInLastMonth(ms, now = Date.now()) {
-  return Number.isFinite(ms) && ms >= now - MONTH_MS && ms <= now;
+  if (!(ACCIDENT_WINDOW_MS > 0)) return true;
+  return Number.isFinite(ms) && ms >= now - ACCIDENT_WINDOW_MS && ms <= now;
 }
 
 function lastMonth(event, now = Date.now()) {
@@ -3349,7 +3352,7 @@ export function inHotspot(spans, measure, lengthKm = Infinity) {
   return spans.some((span) => span.bin === bin);
 }
 
-/** Last-month accident events on a route, grouped into hot 1 km sections. */
+/** Counted accident events (see ACCIDENT_WINDOW_DAYS) on a route, grouped into hot 1 km sections. */
 export function routeHotspots(events, lengthKm = Infinity, now = Date.now()) {
   const accidents = (events || []).filter((event) => lastMonth(event, now));
   const spans = hotspotSpans(
@@ -3367,7 +3370,7 @@ export function routeHotspots(events, lengthKm = Infinity, now = Date.now()) {
 let accidentHotspotCache = null;
 
 /**
- * Network-wide red/yellow 1 km accident sections for the Overview map. Last-month
+ * Network-wide red/yellow 1 km accident sections for the Overview map. Counted
  * accidents are grouped by route, located on the route geometry, and counted per
  * fixed 1 km section from the route start. Returns the section paths plus the
  * OBJECTIDs of accidents those sections stand in for (to hide as points).
@@ -3455,7 +3458,7 @@ export function loadAccidentHotspots({ refresh = false } = {}) {
   return promise;
 }
 
-/** Yellow for 5–15 last-month accidents on a stretch, red above 15. */
+/** Yellow for 5–15 counted accidents on a stretch, red above 15. */
 export function accidentTone(count) {
   if (count > 15)
     return {

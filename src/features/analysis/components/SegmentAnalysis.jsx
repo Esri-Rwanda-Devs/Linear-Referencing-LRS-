@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { assetIcons } from "../../../assets";
+import { ACCIDENT_WINDOW_LABEL } from "../../../config";
 import { exportSegmentAssets } from "../../../utils/excel";
 import { summariseSegment } from "../../mapping/services/lrsService";
 import { ChartSymbol } from "./StripChart";
@@ -83,7 +84,7 @@ export default function SegmentAnalysis({ route, events, segment, segmentStart =
             <div className={`accident-count ${summary.accidents.level}`}>
               <strong>{summary.accidents.count}</strong>
               <div>
-                <b>Accidents · last month</b>
+                <b>{`Accidents · ${ACCIDENT_WINDOW_LABEL}`}</b>
                 <span>{summary.accidents.label}</span>
               </div>
             </div>
