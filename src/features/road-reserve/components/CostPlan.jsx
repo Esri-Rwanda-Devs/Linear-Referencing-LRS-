@@ -1111,6 +1111,7 @@ function escHtml(value) {
 export default function CostPlan({
   section,
   onSection,
+  pickedParcel = null,
   catalog,
   routeId,
   routeReady,
@@ -1496,6 +1497,26 @@ export default function CostPlan({
   useEffect(() => {
     setRegisterPage(0);
   }, [filter, registerQuery, sourceParcels.length]);
+  // A parcel clicked on the map: highlight its row, open its page, scroll to it.
+  useEffect(() => {
+    const key = pickedParcel?.key;
+    if (!key) return undefined;
+    const at = parcels.findIndex((parcel) => parcel.key === key);
+    if (at < 0) return undefined;
+    setFocusParcelKey(key);
+    setSelectedKey(key);
+    setParcelPage(Math.floor(at / PAGE_SIZE));
+    const inRegister = registerRows.findIndex((parcel) => parcel.key === key);
+    if (inRegister >= 0) setRegisterPage(Math.floor(inRegister / 9));
+    const frame = requestAnimationFrame(() => {
+      document
+        .querySelector(`tr[data-parcel-key="${CSS.escape(key)}"]`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(frame);
+    // Only react to a new map click, not to every table change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickedParcel?.nonce]);
 
   return (
     <>
@@ -1986,6 +2007,7 @@ export default function CostPlan({
                         return (
                           <tr
                             key={parcel.key}
+                            data-parcel-key={parcel.key}
                             className={
                               focusParcelKey === parcel.key ? "on" : ""
                             }
@@ -2275,6 +2297,7 @@ export default function CostPlan({
                       return (
                         <tr
                           key={parcel.key}
+                          data-parcel-key={parcel.key}
                           className={selected?.key === parcel.key ? "on" : ""}
                           onClick={() => setSelectedKey(parcel.key)}
                         >

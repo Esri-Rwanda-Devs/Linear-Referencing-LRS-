@@ -5,6 +5,7 @@ import { flattenPaths, haversineKm, locateOnRoute, pointAtMeasure, sliceVertices
 import { ACCIDENT_LAYER, accidentInLastMonth, accidentTime, featuresForRoute, hotspotSpans, inHotspot, lineTone, loadLayerInExtent, loadRoadsInExtent, prepareRoads, routeHotspots, routeKey, segmentAccidents, signInToLrs } from "../services/lrsService";
 import { PMS_COLORS } from "../../pavement/pms";
 import { markerSymbol } from "../icons";
+import { borderedLineSymbol } from "../lineSymbols";
 
 const MODULES = [
   "esri/Map",
@@ -76,7 +77,10 @@ function loadModules(names) {
   });
 }
 
-export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent, hiddenLayerIds, segment, segmentStart, segmentPicking, onSegmentClick, compareRoute, compareEvents, compareCursor, compareEvent, uiPanel, analysis, pickingOrigin, onOrigin, onHoverMeasure, onLeave, onFocusChange, onPickRoute, routeLoadingRef, editing = false, placing = false, planning = false, rivers = false, buildings = false, pavement = false, planDraw = false, planMeasure = false, planVertices = null, planEdit = false, planVertexMode = "move", planWidth = 20, onPlanClick, onPlanFinish, onPlanCommit, planSnapPoint, onEditHit, onEditPlace, placeMarks = null, placeAnchor = null, planReports = null }) {
+export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent, hiddenLayerIds, segment, segmentStart, segmentPicking, onSegmentClick, compareRoute, compareEvents, compareCursor, compareEvent, uiPanel, analysis, pickingOrigin, onOrigin, onHoverMeasure, onLeave, onFocusChange, onPickRoute, routeLoadingRef, editing = false, placing = false, planning = false, rivers = false, buildings = false, pavement = false, planDraw = false, planMeasure = false, planVertices = null, planEdit = false, planVertexMode = "move", planWidth = 20, onPlanClick, onPlanFinish, onPlanCommit, planSnapPoint, onEditHit, onEditPlace, placeMarks = null, placeAnchor = null, planReports = null, onParcelPick = null }) {
+  /** A click on a parcel in the reserve reports its key so the table can highlight it. */
+  const parcelPickRef = useRef(onParcelPick);
+  parcelPickRef.current = onParcelPick;
   const planReportsRef = useRef(planReports);
   planReportsRef.current = planReports;
   const pickRef = useRef(onPickRoute);
@@ -348,7 +352,9 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
       });
       const nav = document.createElement("div");
       nav.className = "map-nav";
-      nav.append(home, locateHost);
+      nav.append(locateHost);
+      // Home sits directly under the zoom in / zoom out buttons.
+      view.ui.add(home, { position: "top-left", index: 1 });
       view.ui.add(search, { position: "top-right", index: 0 });
       view.ui.add(nav, { position: "top-right", index: 1 });
       if (uiPanel) {
@@ -382,7 +388,10 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         const rule = VALUE_COLORS[def.id];
         if (!rule || def.kind !== "line") return { type: "simple", symbol: symbolFor(def) };
         const width = Math.max(def.width || 3, 5);
-        const line = (color) => ({ type: "simple-line", color, width, cap: "round", join: "round" });
+        // Carriageway lines get a dark border on both sides.
+        const line = (color) => (def.id === 3
+          ? borderedLineSymbol(color, width)
+          : { type: "simple-line", color, width, cap: "round", join: "round" });
         return {
           type: "unique-value",
           field: "tone",
@@ -401,6 +410,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
             ? { type: "simple-marker", style: "x", color: def.color, size: 8, outline: { color: def.color, width: 1.6 } }
             : { type: "simple-marker", style: def.shape || "circle", color: def.color, size: 8, outline: { color: [255, 255, 255, 0.9], width: 0.8 } };
         }
+        if (def.id === 3) return borderedLineSymbol(def.color, def.width || 2.5);
         return { type: "simple-line", color: def.color, width: def.width || 2.5, cap: "round", join: "round" };
       };
       const nativeLine = (geometry) => {
@@ -1012,43 +1022,68 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
           nameOrigin(event.mapPoint.longitude, event.mapPoint.latitude, "Picked on map");
           return;
         }
-        const roadLayer = lrsLayers[roadIndex];
-        if (!roadLayer || roadLayer === "pending" || !roadLayer.visible) return;
-        const longitude = event.mapPoint?.longitude;
-        const latitude = event.mapPoint?.latitude;
-        const pick = (id) => {
-          const routeId = String(id || "").trim();
-          if (!routeId) return;
-          console.info(`[LRS] Picked route ${routeId} from the map.`);
-          // Instant network highlight before async route geometry loads.
-          applyRouteEffect({ id: routeId }, null);
-          pickRef.current?.(routeId);
+        const clickRoad = () => {
+          const roadLayer = lrsLayers[roadIndex];
+          if (!roadLayer || roadLayer === "pending" || !roadLayer.visible) return;
+          const longitude = event.mapPoint?.longitude;
+          const latitude = event.mapPoint?.latitude;
+          const pick = (id) => {
+            const routeId = String(id || "").trim();
+            if (!routeId) return;
+            console.info(`[LRS] Picked route ${routeId} from the map.`);
+            // Instant network highlight before async route geometry loads.
+            applyRouteEffect({ id: routeId }, null);
+            pickRef.current?.(routeId);
+          };
+          const parcels = map.findLayerById("lrs-parcels");
+          const include = parcels?.visible && parcels.graphics.length ? [roadLayer, parcels] : [roadLayer];
+          view
+            .hitTest(event, { include })
+            .then((response) => {
+              const hit = response.results.find(
+                (result) => result.graphic?.layer === roadLayer,
+              );
+              const id = String(hit?.graphic?.attributes?.rid ?? "").trim();
+              if (id) {
+                pick(id);
+                return;
+              }
+              // A parcel click opens its details; it should not snap to a nearby road.
+              if (response.results.some((result) => result.graphic?.layer === parcels)) return;
+              // Thin centreline is easy to miss — snap to nearest painted road.
+              if (Number.isFinite(longitude) && Number.isFinite(latitude)) {
+                pick(nearestRoadId(longitude, latitude));
+              }
+            })
+            .catch(() => {
+              if (Number.isFinite(longitude) && Number.isFinite(latitude)) {
+                pick(nearestRoadId(longitude, latitude));
+              }
+            });
         };
-        const parcels = map.findLayerById("lrs-parcels");
-        const include = parcels?.visible && parcels.graphics.length ? [roadLayer, parcels] : [roadLayer];
-        view
-          .hitTest(event, { include })
-          .then((response) => {
-            const hit = response.results.find(
-              (result) => result.graphic?.layer === roadLayer,
-            );
-            const id = String(hit?.graphic?.attributes?.rid ?? "").trim();
-            if (id) {
-              pick(id);
-              return;
-            }
-            // A parcel click opens its details; it should not snap to a nearby road.
-            if (response.results.some((result) => result.graphic?.layer === parcels)) return;
-            // Thin centreline is easy to miss — snap to nearest painted road.
-            if (Number.isFinite(longitude) && Number.isFinite(latitude)) {
-              pick(nearestRoadId(longitude, latitude));
-            }
-          })
-          .catch(() => {
-            if (Number.isFinite(longitude) && Number.isFinite(latitude)) {
-              pick(nearestRoadId(longitude, latitude));
-            }
-          });
+        // A click on a reserve parcel highlights its row in the parcel table
+        // (and does not pick the nearest road).
+        const planGraphics = map.findLayerById("lrs-plan");
+        const cadastre = map.findLayerById("lrs-parcels");
+        const parcelLayers = [planGraphics, cadastre].filter((layer) => layer?.visible && layer.graphics.length);
+        if (!parcelPickRef.current || !parcelLayers.length) {
+          clickRoad();
+          return;
+        }
+        view.hitTest(event, { include: parcelLayers }).then((response) => {
+          const key = response.results
+            .map((result) => {
+              const attr = result.graphic?.attributes || {};
+              if (attr.parcelKey) return attr.parcelKey;
+              if (typeof attr.focusParcel === "string") return attr.focusParcel;
+              if (result.graphic?.layer === cadastre && (attr.OBJECTID || attr.upi))
+                return `${attr.district || "parcel"}-${attr.OBJECTID || attr.upi}`;
+              return "";
+            })
+            .find(Boolean);
+          if (key) parcelPickRef.current?.(key);
+          else clickRoad();
+        }).catch(() => clickRoad());
       });
       const layerViews = new window.Map();
       const applyRouteEffect = (activeRoute, otherRoute) => {
@@ -1620,7 +1655,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         (report?.parcels || []).forEach((parcel) => {
           const geom = ringPolygon(parcel.ring);
           if (geom)
-            planLayer.add(new Graphic({ geometry: geom, symbol: planHit }));
+            planLayer.add(new Graphic({ geometry: geom, attributes: { parcelKey: parcel.key }, symbol: planHit }));
         });
         (report?.buildings || []).forEach((building) => {
           const geom = ringPolygon(building.hitRing || building.ring);
@@ -1995,7 +2030,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
             sqm,
             cost: 0,
           });
-          planLayer.add(new Graphic({ geometry: hit, symbol: planHit }));
+          planLayer.add(new Graphic({ geometry: hit, attributes: { parcelKey: parcels[parcels.length - 1].key }, symbol: planHit }));
         });
         parcels.sort((a, b) => b.sqm - a.sqm);
         const landPrices = await priceParcels(parcels, box);
