@@ -388,6 +388,16 @@ export const VALUE_COLORS = {
 };
 
 /**
+ * Which accidents count toward the red (>15) / yellow (5–15) 1 km sections and
+ * segment accident counts: only those from the last N days, or 0 for all dates.
+ */
+export const ACCIDENT_WINDOW_DAYS = 0;
+
+/** Short label for the accident counting window, e.g. "all dates" or "last 30 days". */
+export const ACCIDENT_WINDOW_LABEL =
+  ACCIDENT_WINDOW_DAYS > 0 ? `last ${ACCIDENT_WINDOW_DAYS} days` : "all dates";
+
+/**
  * RLRS strip chart and map: shade of a *paved* pavement segment by its pavement
  * type (falls back to surface type). Asphalt / bituminous = solid black,
  * concrete = near-gray so it stands apart. Anything else paved keeps
