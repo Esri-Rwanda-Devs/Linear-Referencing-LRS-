@@ -7,6 +7,7 @@ import {
   PAVEMENT_CATEGORY,
   PAVEMENT_FIELDS as PAVEMENT_FIELD_SPECS,
   PAVEMENT_LAYER_ID,
+  PAVED_TYPE_SHADES,
   PORTAL,
   SNAP_METERS,
   VALUE_COLORS,
@@ -3155,8 +3156,12 @@ export function lineTone(layerId, attributes) {
     field &&
     attributes[field] != null &&
     String(attributes[field]).trim() !== ""
-  )
-    return colorKey(attributes[field]);
+  ) {
+    const key = colorKey(attributes[field]);
+    if (layerId === PAVEMENT_LAYER_ID && key === "paved")
+      return pavedShadeRule(attributes)?.key || key;
+    return key;
+  }
   const numeric = Object.keys(rule.colors).every((key) => /^\d/.test(key));
   const candidates = numeric ? keys.filter((key) => /speed/i.test(key)) : keys;
   for (const key of candidates) {
@@ -3164,6 +3169,23 @@ export function lineTone(layerId, attributes) {
     if (rule.colors[tone]) return tone;
   }
   return "";
+}
+
+/** Paved segment shade rule from pavement_type (or surface_type): asphalt black, concrete near-gray. */
+function pavedShadeRule(attributes) {
+  const keys = Object.keys(attributes);
+  for (const wanted of ["pavementtype", "surfacetype"]) {
+    const field = keys.find((key) => normName(key) === wanted);
+    const raw = field ? String(attributes[field] ?? "").trim() : "";
+    if (!raw) continue;
+    const hit = PAVED_TYPE_SHADES.find((item) => item.match.test(raw));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function pavedShade(attributes) {
+  return pavedShadeRule(attributes)?.color || null;
 }
 
 function valueColor(layerId, attributes) {
@@ -3179,7 +3201,12 @@ function valueColor(layerId, attributes) {
         (normName(key).includes(wanted) || wanted.includes(normName(key))),
     );
   if (field) {
-    const color = rule.colors[colorKey(attributes[field])];
+    const key = colorKey(attributes[field]);
+    if (layerId === PAVEMENT_LAYER_ID && key === "paved") {
+      const shade = pavedShade(attributes);
+      if (shade) return shade;
+    }
+    const color = rule.colors[key];
     if (color) return color;
   }
   const numeric = Object.keys(rule.colors).every((key) => /^\d/.test(key));
@@ -3280,42 +3307,152 @@ function lastMonth(event, now = Date.now()) {
   );
 }
 
-/** Stretches of at most 1 km holding 5–15 accidents (yellow) or more than 15 (red). Fewer stay as points. */
-export function hotspotSpans(measures) {
-  const sorted = measures
-    .filter((value) => Number.isFinite(value))
-    .sort((a, b) => a - b);
-  const windows = [];
-  let end = 0;
-  for (let start = 0; start < sorted.length; start += 1) {
-    if (end < start) end = start;
-    while (
-      end + 1 < sorted.length &&
-      sorted[end + 1] - sorted[start] <= HOTSPOT_KM
-    )
-      end += 1;
-    const count = end - start + 1;
-    if (count >= 5) windows.push({ start, end, count });
-  }
-  windows.sort((a, b) => b.count - a.count || a.start - b.start);
-  const taken = new Array(sorted.length).fill(false);
-  const spans = [];
-  windows.forEach((window) => {
-    for (let index = window.start; index <= window.end; index += 1)
-      if (taken[index]) return;
-    for (let index = window.start; index <= window.end; index += 1)
-      taken[index] = true;
-    const from = sorted[window.start];
-    const to = sorted[window.end];
-      const pad = to - from < 0.12 ? 0.08 : 0.03;
-    spans.push({
-      from: from - pad,
-      to: to + pad,
-      count: window.count,
-      ...accidentTone(window.count),
-    });
+/** Index of the fixed 1 km section (0–1, 1–2 … km from the route start) a measure falls in. */
+export function accidentBin(measure, lengthKm = Infinity) {
+  if (!Number.isFinite(measure)) return -1;
+  const last =
+    Number.isFinite(lengthKm) && lengthKm > 0
+      ? Math.max(0, Math.ceil(lengthKm / HOTSPOT_KM) - 1)
+      : Infinity;
+  return Math.max(0, Math.min(last, Math.floor(measure / HOTSPOT_KM)));
+}
+
+/**
+ * Fixed 1 km sections counted from the route start holding 5–15 accidents
+ * (yellow) or more than 15 (red). Sections with fewer stay as points.
+ */
+export function hotspotSpans(measures, lengthKm = Infinity) {
+  const counts = new Map();
+  measures.forEach((measure) => {
+    const bin = accidentBin(measure, lengthKm);
+    if (bin >= 0) counts.set(bin, (counts.get(bin) || 0) + 1);
   });
-  return spans.sort((a, b) => a.from - b.from);
+  return [...counts]
+    .filter(([, count]) => count >= 5)
+    .sort((a, b) => a[0] - b[0])
+    .map(([bin, count]) => ({
+      bin,
+      from: bin * HOTSPOT_KM,
+      to: Math.min(
+        Number.isFinite(lengthKm) && lengthKm > 0 ? lengthKm : Infinity,
+        (bin + 1) * HOTSPOT_KM,
+      ),
+      count,
+      ...accidentTone(count),
+    }));
+}
+
+/** True when the measure lies in one of the hot (5+) sections from hotspotSpans. */
+export function inHotspot(spans, measure, lengthKm = Infinity) {
+  if (!spans?.length) return false;
+  const bin = accidentBin(measure, lengthKm);
+  return spans.some((span) => span.bin === bin);
+}
+
+/** Last-month accident events on a route, grouped into hot 1 km sections. */
+export function routeHotspots(events, lengthKm = Infinity, now = Date.now()) {
+  const accidents = (events || []).filter((event) => lastMonth(event, now));
+  const spans = hotspotSpans(
+    accidents.map((event) => event.measure),
+    lengthKm,
+  );
+  const hiddenIds = new Set(
+    accidents
+      .filter((event) => inHotspot(spans, event.measure, lengthKm))
+      .map((event) => event.id),
+  );
+  return { spans, hiddenIds };
+}
+
+let accidentHotspotCache = null;
+
+/**
+ * Network-wide red/yellow 1 km accident sections for the Overview map. Last-month
+ * accidents are grouped by route, located on the route geometry, and counted per
+ * fixed 1 km section from the route start. Returns the section paths plus the
+ * OBJECTIDs of accidents those sections stand in for (to hide as points).
+ */
+export function loadAccidentHotspots({ refresh = false } = {}) {
+  const fresh =
+    accidentHotspotCache && Date.now() - accidentHotspotCache.at < 10 * 60 * 1000;
+  if (fresh && !refresh) return accidentHotspotCache.promise;
+  const promise = (async () => {
+    const def = LRS_LAYER_DEFS.find((item) => item.id === ACCIDENT_LAYER);
+    if (!def) return { spans: [], hiddenOids: [] };
+    const service = def.service || LRS;
+    const meta = await layerMeta(def.id, service);
+    const routeField = namedField(meta.fields || [], ROUTE_FIELDS, /routeid/i);
+    if (!routeField) return { spans: [], hiddenOids: [] };
+    const features = await queryPages(
+      def.id,
+      {
+        where: "1=1",
+        outFields: "*",
+        returnGeometry: "true",
+        outSR: "4326",
+        resultRecordCount: "1000",
+      },
+      30,
+      service,
+    );
+    const byRoute = new Map();
+    features.forEach((feature) => {
+      if (!accidentInLastMonth(occurredAt(feature.attributes))) return;
+      const g = feature.geometry;
+      if (g?.x === undefined) return;
+      const id = String(feature.attributes?.[routeField] ?? "").trim();
+      const at = toLonLat(g.x, g.y);
+      if (!id || !at) return;
+      const key = routeKey(id);
+      const entry = byRoute.get(key) || { id, items: [] };
+      entry.items.push({ at, oid: featureOid(feature.attributes) });
+      byRoute.set(key, entry);
+    });
+    const candidates = [...byRoute.values()].filter(
+      (entry) => entry.items.length >= 5,
+    );
+    const spans = [];
+    const hiddenOids = [];
+    const work = async (entry) => {
+      let route;
+      try {
+        route = await loadRoute(entry.id);
+      } catch {
+        return;
+      }
+      const hits = entry.items
+        .map((item) => {
+          const hit = locateOnRoute(route.vertices, route.measures, item.at, 0.15);
+          return hit ? { measure: hit.measure, oid: item.oid } : null;
+        })
+        .filter(Boolean);
+      const routeSpans = hotspotSpans(
+        hits.map((hit) => hit.measure),
+        route.lengthKm,
+      );
+      if (!routeSpans.length) return;
+      routeSpans.forEach((span) => {
+        const path = sliceVertices(route.vertices, route.measures, span.from, span.to);
+        if (path.length > 1) spans.push({ ...span, routeId: entry.id, path });
+      });
+      hits.forEach((hit) => {
+        if (hit.oid != null && inHotspot(routeSpans, hit.measure, route.lengthKm))
+          hiddenOids.push(hit.oid);
+      });
+    };
+    const queue = [...candidates];
+    await Promise.all(
+      Array.from({ length: Math.min(4, queue.length) }, async () => {
+        while (queue.length) await work(queue.shift());
+      }),
+    );
+    return { spans, hiddenOids };
+  })();
+  accidentHotspotCache = { at: Date.now(), promise };
+  promise.catch(() => {
+    if (accidentHotspotCache?.promise === promise) accidentHotspotCache = null;
+  });
+  return promise;
 }
 
 /** Yellow for 5–15 last-month accidents on a stretch, red above 15. */
