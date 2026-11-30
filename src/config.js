@@ -14,8 +14,14 @@ export const ACCIDENTS =
 export const PAVEMENT_LAYER_ID = 10;
 export const GEOCODE_URL =
   "https://esrirw.rw/server/rest/services/Reverse_Geocoding_Version9/GeocodeServer";
-export const GEOCODE_KEY =
-  "AAPTanqtJT0rEf5TE3yrpnIPgcw..4IBpIq6EgJTOS4dz_BXG1eN1AJDbS7nxET6TuSqeqpBJJwrJRN1EBi8h-YFVGciBND387FCtx8kUi8nr7TxSZqz8WVGlH-r3k2ELkPa4q1l3F9QdEZvSV8AJe22G8Td2kNTDU_ln4a-VNug5l5V0GY01WpMb5uRunKro3xNVvdF-9i8yHApELMnVNCntEICYUHzqGUh8EqDCpvQxJze6mMArsItZe0kp6mn6AT1_ZSbuCYoi";
+/** Geocode API key — set VITE_GEOCODE_KEY in `.env.local` (never commit secrets). */
+export const GEOCODE_KEY = String(
+  import.meta.env.VITE_GEOCODE_KEY || "",
+).trim();
+
+/** Portal roles that may create/update/delete LRS features (client gate; server must enforce too). */
+export const EDIT_ROLE_PATTERN =
+  /admin|publisher|editor|data[\s._-]?edit|creator|gis[\s._-]?editor/i;
 
 export const REQUESTED_ITEM = "44f8c12876dc4751b3ec8c4116c4202f";
 

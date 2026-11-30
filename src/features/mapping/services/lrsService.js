@@ -1,6 +1,7 @@
 import {
   ADMIN,
   DRAINAGE_FIELDS,
+  EDIT_ROLE_PATTERN,
   LRS,
   LRS_LAYER_DEFS,
   PAVEMENT_CATEGORY,
@@ -93,7 +94,8 @@ const GUID =
   /^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$/i;
 
 let session = null;
-let loginRequired = false;
+// Hard gate: app chrome stays behind LoginGate until a portal credential succeeds.
+let loginRequired = true;
 const USER_STORE = "rwanda-lrs-user";
 const userListeners = new Set();
 const loginListeners = new Set();
@@ -110,6 +112,20 @@ export function loginIsRequired() {
 export function watchLoginRequired(listener) {
   loginListeners.add(listener);
   return () => loginListeners.delete(listener);
+}
+
+/** True when the stored portal role is allowed to edit LRS features. */
+export function userCanEdit(user = readStoredUser()) {
+  const role = String(user?.role || "").trim();
+  return Boolean(role) && EDIT_ROLE_PATTERN.test(role);
+}
+
+export function assertCanEdit() {
+  if (!userCanEdit()) {
+    throw new Error(
+      "Your portal account cannot edit LRS features. Ask an administrator for an editor or publisher role.",
+    );
+  }
 }
 
 export function readStoredUser() {
@@ -258,12 +274,21 @@ export function signInToLrs() {
   return session;
 }
 
-async function getJson(url) {
+/** Authenticated ArcGIS REST call — token goes in the POST body, never the URL. */
+async function portalPost(url, params = {}, options = {}) {
   const { token } = await signInToLrs();
-  const join = url.includes("?") ? "&" : "?";
-  const response = await fetch(
-    `${devUrl(url)}${join}f=json&token=${encodeURIComponent(token)}`,
-  );
+  const body = new URLSearchParams({ f: "json", token, ...params });
+  const response = await fetch(devUrl(url), {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+    ...options,
+  });
+  return response;
+}
+
+async function getJson(url) {
+  const response = await portalPost(url);
   const data = await response.json();
   if (data.error)
     throw new Error(
@@ -465,18 +490,17 @@ function whereEquals(field, value, type) {
 }
 
 async function queryFeatures(layerId, params, attempts = 4, service = LRS) {
-  const { token } = await signInToLrs();
-  const query = new URLSearchParams({ f: "json", token, ...params });
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       const data = await limited(
         async () => {
-          const response = await fetch(
-            `${devUrl(service)}/${layerId}/query?${query}`,
+          const response = await portalPost(
+            `${service}/${layerId}/query`,
+            params,
           );
-        if (!response.ok) throw new Error(`Query failed ${response.status}`);
-        return response.json();
+          if (!response.ok) throw new Error(`Query failed ${response.status}`);
+          return response.json();
         },
         layerId === ROAD_ID ? 1 : 0,
       );
@@ -520,9 +544,7 @@ async function queryPages(layerId, params, pageCap = 8, service = LRS) {
 }
 
 async function queryRaw(layerId, params, service = LRS, timeoutMs = 20000) {
-  const { token } = await signInToLrs();
-  const query = new URLSearchParams({ f: "json", token, ...params });
-  const response = await fetch(`${devUrl(service)}/${layerId}/query?${query}`, {
+  const response = await portalPost(`${service}/${layerId}/query`, params, {
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`Query failed ${response.status}`);
@@ -890,9 +912,7 @@ const BOUNDARY_LEVELS = [
 ];
 
 async function queryBoundary(params) {
-  const { token } = await signInToLrs();
-  const query = new URLSearchParams({ f: "json", token, ...params });
-  const response = await fetch(`${devUrl(VILLAGE_BOUNDARY)}/query?${query}`, {
+  const response = await portalPost(`${VILLAGE_BOUNDARY}/query`, params, {
     signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error(`Query failed ${response.status}`);
@@ -1286,19 +1306,17 @@ export async function loadBoundaryGeometry(level, areaName) {
   }
   const field = await adminNameField(level.id, layerId);
   if (!field) return null;
-  const { token } = await signInToLrs();
-  const query = new URLSearchParams({
-    f: "json",
-    token,
-    where: whereEquals(field.name, areaName, field.type),
-    returnGeometry: "true",
-    outFields: field.name,
-    outSR: "4326",
-    resultRecordCount: "50",
-  });
-  const response = await fetch(`${devUrl(ADMIN)}/${layerId}/query?${query}`, {
-    signal: AbortSignal.timeout(10000),
-  });
+  const response = await portalPost(
+    `${ADMIN}/${layerId}/query`,
+    {
+      where: whereEquals(field.name, areaName, field.type),
+      returnGeometry: "true",
+      outFields: field.name,
+      outSR: "4326",
+      resultRecordCount: "50",
+    },
+    { signal: AbortSignal.timeout(10000) },
+  );
   if (!response.ok) throw new Error(`Query failed ${response.status}`);
   const data = await response.json();
   if (data.error) throw new Error(data.error.message || "Query failed");
@@ -2184,16 +2202,13 @@ function editErrorText(data, status) {
 }
 
 async function applyEdits(def, payload) {
-  const { token } = await signInToLrs();
+  assertCanEdit();
   const service = def.service || LRS;
-  const url = `${devUrl(service)}/${def.id}/applyEdits`;
-  const body = new URLSearchParams({
-    f: "json",
-    token,
+  const url = `${service}/${def.id}/applyEdits`;
+  const response = await portalPost(url, {
     rollbackOnFailure: "true",
+    ...payload,
   });
-  Object.entries(payload).forEach(([key, value]) => body.set(key, value));
-  const response = await fetch(url, { method: "POST", body });
   const text = await response.text();
   let data = null;
   try {

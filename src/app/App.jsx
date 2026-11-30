@@ -36,6 +36,8 @@ import {
   loadRouteCatalog,
   nearestRoads,
   routeKey,
+  userCanEdit,
+  watchStoredUser,
 } from "../features/mapping/services/lrsService";
 import {
   locateOnRoute,
@@ -448,15 +450,15 @@ export default function App() {
     }
   });
   const [parcelProofs, setParcelProofs] = useState(() => {
+    // Never hydrate proof file bytes from disk — only in-memory this session.
     try {
-      const saved = JSON.parse(
-        localStorage.getItem("rwanda-lrs-parcel-proofs") || "{}",
-      );
-      return saved && typeof saved === "object" ? saved : {};
+      localStorage.removeItem("rwanda-lrs-parcel-proofs");
     } catch {
-      return {};
+      /* ignore */
     }
+    return {};
   });
+  const [canEditLrs, setCanEditLrs] = useState(() => userCanEdit());
   const [reserveProjects, setReserveProjects] = useState(readReserveProjects);
   const [reserveProjectId, setReserveProjectId] = useState(
     () => readReserveProjects()[0]?.id || "",
@@ -520,15 +522,24 @@ export default function App() {
     }
   }, [parcelStatus]);
   useEffect(() => {
+    // Intentionally do not persist proof documents (data URLs) to localStorage.
     try {
-      localStorage.setItem(
-        "rwanda-lrs-parcel-proofs",
-        JSON.stringify(parcelProofs),
-      );
+      localStorage.removeItem("rwanda-lrs-parcel-proofs");
     } catch {
-      /* Proof files can exceed the browser store; they stay in memory this session. */
+      /* Proofs remain in memory for this session only. */
     }
   }, [parcelProofs]);
+  useEffect(
+    () =>
+      watchStoredUser((user) => {
+        const allowed = userCanEdit(user);
+        setCanEditLrs(allowed);
+        if (!allowed) {
+          setViewMode((mode) => (mode === "edit" ? "overview" : mode));
+        }
+      }),
+    [],
+  );
 
   useEffect(() => {
     loadRouteCatalog()
@@ -1562,7 +1573,18 @@ export default function App() {
   return (
     <div className="app-container">
       <LoginGate />
-      <Sidebar viewMode={viewMode} onChange={setViewMode} />
+      <Sidebar
+        viewMode={viewMode}
+        onChange={(mode) => {
+          if (mode === "edit" && !canEditLrs && !userCanEdit()) {
+            setStatus(
+              "Your portal account cannot open Edit. Ask an administrator for an editor or publisher role.",
+            );
+            return;
+          }
+          setViewMode(mode);
+        }}
+      />
       <div
         className={`app${editingPage ? " page-edit" : ""}${overviewPage ? " page-overview" : ""}${trafficPage ? " page-traffic" : ""}${costPage ? " page-reserve" : ""}${costPage && reserveSection !== "budget" ? " page-reserve-board" : ""}`}
       >

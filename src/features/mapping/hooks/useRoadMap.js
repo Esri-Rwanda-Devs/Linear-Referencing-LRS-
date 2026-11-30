@@ -172,12 +172,22 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
     loadModules(MODULES).then(async (mods) => {
       if (cancelled || !ref.current) return;
       const [Map, MapView, FeatureLayer, GraphicsLayer, Graphic, Polyline, Point, Polygon, geometryEngine, SimpleLineSymbol, SimpleMarkerSymbol, SimpleFillSymbol, TextSymbol, FeatureEffect, FeatureFilter, Search, Locate, webMercatorUtils, esriConfig] = mods;
-      esriConfig.request.interceptors.push({
-        urls: /esrirw\.rw\/server\/rest\/services\/Reverse_Geocoding_Version9/i,
-        before(params) {
-          params.requestOptions.query = { ...params.requestOptions.query, token: GEOCODE_KEY };
-        },
-      });
+      if (GEOCODE_KEY) {
+        esriConfig.request.interceptors.push({
+          urls: /esrirw\.rw\/server\/rest\/services\/Reverse_Geocoding_Version9/i,
+          before(params) {
+            // Prefer Authorization-style query only when a key is configured via env.
+            params.requestOptions.query = {
+              ...params.requestOptions.query,
+              token: GEOCODE_KEY,
+            };
+          },
+        });
+      } else {
+        console.warn(
+          "[LRS] VITE_GEOCODE_KEY is not set — place search / reverse geocode is disabled.",
+        );
+      }
       const overlay = new GraphicsLayer({ id: "lrs-overlay", listMode: "hide" });
       const cursorLayer = new GraphicsLayer({ id: "lrs-cursor", listMode: "hide" });
       const projectLayer = new GraphicsLayer({ id: "lrs-project", listMode: "hide" });
@@ -238,18 +248,20 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         popupEnabled: false,
         resultGraphicEnabled: false,
         locationEnabled: false,
-        sources: [{
-          url: GEOCODE_URL,
-          apiKey: GEOCODE_KEY,
-          singleLineFieldName: "SingleLine",
-          name: "Rwanda places",
-          placeholder: "Search a place in Rwanda",
-          suggestionsEnabled: true,
-          minSuggestCharacters: 2,
-          maxSuggestions: 6,
-          maxResults: 6,
-          outFields: ["LongLabel", "ShortLabel", "Match_addr", "PlaceName", "Addr_type"],
-        }],
+        sources: GEOCODE_KEY
+          ? [{
+              url: GEOCODE_URL,
+              apiKey: GEOCODE_KEY,
+              singleLineFieldName: "SingleLine",
+              name: "Rwanda places",
+              placeholder: "Search a place in Rwanda",
+              suggestionsEnabled: true,
+              minSuggestCharacters: 2,
+              maxSuggestions: 6,
+              maxResults: 6,
+              outFields: ["LongLabel", "ShortLabel", "Match_addr", "PlaceName", "Addr_type"],
+            }]
+          : [],
       });
       search.on("select-result", (event) => {
         const geometry = event.result?.feature?.geometry;
@@ -259,13 +271,19 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         if (point) originRef.current?.([point.longitude, point.latitude], name);
       });
       const placeName = (longitude, latitude) => {
-        const params = new URLSearchParams({
+        if (!GEOCODE_KEY) return Promise.resolve("");
+        // POST keeps the geocode key out of the query string / Referer.
+        const body = new URLSearchParams({
           f: "json",
           location: `${longitude},${latitude}`,
           outSR: "4326",
           token: GEOCODE_KEY,
         });
-        return fetch(`${GEOCODE_URL}/reverseGeocode?${params}`)
+        return fetch(`${GEOCODE_URL}/reverseGeocode`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body,
+        })
           .then((response) => response.json())
           .then((data) => {
             const address = data.address || {};
@@ -1203,13 +1221,25 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         content: parcelContent,
       };
       const parcelIds = new globalThis.Map();
+      /** Cadastral queries require a portal session; token is sent in the POST body. */
+      const parcelPost = async (url, params, timeoutMs = 15000) => {
+        const { token } = await signInToLrs();
+        const body = new URLSearchParams({ f: "json", token, ...params });
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        return response.json();
+      };
       const parcelLayerId = async (name) => {
         if (parcelIds.has(name)) {
           const cached = parcelIds.get(name);
           if (cached == null) throw new Error(`Could not open ${name}`);
           return cached;
         }
-        const data = await fetch(`${PARCELS_ROOT}/${name}/FeatureServer?f=json`, { signal: AbortSignal.timeout(15000) }).then((response) => response.json());
+        const data = await parcelPost(`${PARCELS_ROOT}/${name}/FeatureServer`, {});
         if (data.error || !(data.layers || []).length) {
           parcelIds.set(name, null);
           throw new Error(data.error?.message || `Could not open ${name}`);
@@ -1219,7 +1249,6 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         return match.id;
       };
       const parcelBoxParams = (box) => ({
-        f: "json",
         where: "1=1",
         geometry: `${box.xmin},${box.ymin},${box.xmax},${box.ymax}`,
         geometryType: "esriGeometryEnvelope",
@@ -1228,8 +1257,10 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
       });
       const parcelCount = async (name, box) => {
         const id = await parcelLayerId(name);
-        const params = new URLSearchParams({ ...parcelBoxParams(box), returnCountOnly: "true" });
-        const data = await fetch(`${PARCELS_ROOT}/${name}/FeatureServer/${id}/query?${params}`, { signal: AbortSignal.timeout(15000) }).then((response) => response.json());
+        const data = await parcelPost(
+          `${PARCELS_ROOT}/${name}/FeatureServer/${id}/query`,
+          { ...parcelBoxParams(box), returnCountOnly: "true" },
+        );
         if (data.error) return null;
         return Number(data.count) || 0;
       };
@@ -1239,7 +1270,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         let offset = 0;
         const span = Math.max(Math.abs(box.xmax - box.xmin), Math.abs(box.ymax - box.ymin));
         for (let page = 0; page < 4; page += 1) {
-          const params = new URLSearchParams({
+          const params = {
             ...parcelBoxParams(box),
             outSR: "4326",
             outFields: "OBJECTID,upi,province,district,sector,cell,village,parcel_number,size",
@@ -1247,9 +1278,13 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
             orderByFields: "OBJECTID",
             resultOffset: String(offset),
             resultRecordCount: "2000",
-          });
-          if (simplify) params.set("maxAllowableOffset", String(Math.max(span / 900, 0.00002)));
-          const data = await fetch(`${PARCELS_ROOT}/${name}/FeatureServer/${id}/query?${params}`, { signal: AbortSignal.timeout(20000) }).then((response) => response.json());
+          };
+          if (simplify) params.maxAllowableOffset = String(Math.max(span / 900, 0.00002));
+          const data = await parcelPost(
+            `${PARCELS_ROOT}/${name}/FeatureServer/${id}/query`,
+            params,
+            20000,
+          );
           if (data.error) throw new Error(data.error.message || `Could not load ${name}`);
           const pageFeatures = data.features || [];
           features.push(...pageFeatures);
@@ -1274,6 +1309,8 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
           return;
         }
         try {
+          // Block anonymous parcel loads — portal sign-in is required first.
+          await signInToLrs();
           const counts = await Promise.all(PARCEL_SERVICES.map(async (name) => {
             try {
               return [name, await parcelCount(name, box)];
@@ -1634,22 +1671,21 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         }
       };
       const footprintFeatures = async (box) => {
-        const { token } = await signInToLrs();
         const features = [];
         let offset = 0;
         for (let page = 0; page < 5; page += 1) {
-          const params = new URLSearchParams({
-            ...parcelBoxParams(box),
-            outSR: "4326",
-            outFields: "*",
-            returnGeometry: "true",
-            resultOffset: String(offset),
-            resultRecordCount: "2000",
-            token,
-          });
-          const response = await fetch(`${BUILDING_FOOTPRINT_URL}/query?${params}`, { signal: AbortSignal.timeout(20000) });
-          if (!response.ok) throw new Error(`Footprints failed ${response.status}`);
-          const data = await response.json();
+          const data = await parcelPost(
+            `${BUILDING_FOOTPRINT_URL}/query`,
+            {
+              ...parcelBoxParams(box),
+              outSR: "4326",
+              outFields: "*",
+              returnGeometry: "true",
+              resultOffset: String(offset),
+              resultRecordCount: "2000",
+            },
+            20000,
+          );
           if (data.error) throw new Error(data.error.message || "Could not load building footprints");
           const pageFeatures = data.features || [];
           features.push(...pageFeatures);

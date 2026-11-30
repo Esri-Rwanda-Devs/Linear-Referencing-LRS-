@@ -45,14 +45,13 @@ async function authed(path: string, params: Record<string, string>, post: boolea
     throw error
   }
   const url = `${LRS}/${path}`
+  // Always POST so the portal token stays out of the query string / logs / Referer.
   const body = new URLSearchParams({ f: "json", token, ...params })
-  const res = post
-    ? await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body,
-      })
-    : await fetch(`${url}?${body.toString()}`)
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  })
   const json = (await readJson(res)) as { error?: { message?: string; code?: number } }
   if (json.error) throw new ArcgisError(json.error.message ?? `ArcGIS error ${json.error.code}`)
   return json
@@ -63,7 +62,7 @@ async function post<T>(path: string, params: Record<string, string>): Promise<T>
 }
 
 export async function getLayerInfo(id: number): Promise<LayerInfo> {
-  const j = await authed(String(id), {}, false)
+  const j = await authed(String(id), {}, true)
   return { id, name: j.name, geometryType: j.geometryType, maxRecordCount: j.maxRecordCount }
 }
 

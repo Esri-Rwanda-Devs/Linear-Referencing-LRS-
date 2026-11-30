@@ -1,14 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FiChevronLeft, FiChevronRight } from "react-icons/fi";
 import { assetIcons, assetImages } from "../../assets";
 import { appPages } from "../../app/routes";
-import { signOutOfLrs } from "../../features/mapping/services/lrsService";
+import {
+  readStoredUser,
+  signOutOfLrs,
+  userCanEdit,
+  watchStoredUser,
+} from "../../features/mapping/services/lrsService";
 import "./Sidebar.css";
 
 const SIDEBAR_STORE = "rwanda-lrs-sidebar-closed";
 
 export default function Sidebar({ viewMode, onChange }) {
   const [closed, setClosed] = useState(() => localStorage.getItem(SIDEBAR_STORE) === "1");
+  const [canEdit, setCanEdit] = useState(() => userCanEdit(readStoredUser()));
+
+  useEffect(() => watchStoredUser((user) => setCanEdit(userCanEdit(user))), []);
 
   const toggle = () => {
     setClosed((current) => {
@@ -21,6 +29,8 @@ export default function Sidebar({ viewMode, onChange }) {
       return next;
     });
   };
+
+  const pages = appPages.filter((item) => item.id !== "edit" || canEdit);
 
   return (
     <div className={`sidebar${closed ? " closed" : ""}`} aria-label="Pages">
@@ -38,7 +48,7 @@ export default function Sidebar({ viewMode, onChange }) {
         </button>
       </div>
       <div className="sidebar-items">
-        {appPages.map((item) => (
+        {pages.map((item) => (
           <button
             key={item.id}
             type="button"

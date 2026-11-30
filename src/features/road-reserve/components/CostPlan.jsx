@@ -69,6 +69,47 @@ const sameLabel = (left, right) =>
   String(right || "")
     .trim()
     .toLowerCase();
+
+/** Detect PDF/JPEG/PNG/WebP/GIF from magic bytes (do not trust File.type alone). */
+function proofMimeFromBytes(bytes) {
+  if (!bytes || bytes.length < 12) return "";
+  if (
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46
+  )
+    return "application/pdf";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    return "image/jpeg";
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  )
+    return "image/png";
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  )
+    return "image/gif";
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  )
+    return "image/webp";
+  return "";
+}
+
 const readProofFile = (file) =>
   new Promise((resolve, reject) => {
     if (!file) {
@@ -79,22 +120,37 @@ const readProofFile = (file) =>
       reject(new Error("Each proof file must be 1.5 MB or smaller."));
       return;
     }
-    if (PROOF_TYPES.length && file.type && !PROOF_TYPES.includes(file.type)) {
-      reject(new Error("Use a PDF or image file (JPG, PNG, WebP, GIF)."));
-      return;
-    }
     const reader = new FileReader();
-    reader.onload = () =>
+    reader.onload = () => {
+      const buffer = reader.result;
+      if (!(buffer instanceof ArrayBuffer)) {
+        reject(new Error("Could not read that file."));
+        return;
+      }
+      const bytes = new Uint8Array(buffer);
+      const mime = proofMimeFromBytes(bytes);
+      if (!PROOF_TYPES.includes(mime)) {
+        reject(new Error("Use a PDF or image file (JPG, PNG, WebP, GIF)."));
+        return;
+      }
+      let binary = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      const dataUrl = `data:${mime};base64,${btoa(binary)}`;
       resolve({
         id: `proof-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         name: file.name,
-        mime: file.type || "application/octet-stream",
+        mime,
         size: file.size,
-        dataUrl: String(reader.result || ""),
+        // Kept in memory for this session only — App never writes data URLs to localStorage.
+        dataUrl,
         at: new Date().toISOString(),
       });
+    };
     reader.onerror = () => reject(new Error("Could not read that file."));
-    reader.readAsDataURL(file);
+    reader.readAsArrayBuffer(file);
   });
 function StatusProofModal({
   open,
