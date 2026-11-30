@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ACCIDENT_WINDOW_LABEL,
   ADMIN,
   DRAINAGE_FIELDS,
   LRS,
@@ -526,7 +527,7 @@ export default function OverviewMap({
           listMode: "hide",
         });
         routeLabelsRef.current = routeLabels;
-        // Red (>15) / yellow (5–15) last-month accident sections, 1 km from each route start.
+        // Red (>15) / yellow (5–15) accident sections, 1 km from each route start.
         const hotspotLayer = new GraphicsLayer({
           id: "overview-accident-hotspots",
           listMode: "hide",
@@ -926,7 +927,7 @@ export default function OverviewMap({
             join: "round",
           },
           popupTemplate: {
-            title: `${span.label} accidents · last month`,
+            title: `${span.label} accidents · ${ACCIDENT_WINDOW_LABEL}`,
             content: `<b>${escapeHtml(span.routeId)}</b> · ${span.from.toFixed(0)}–${span.to.toFixed(2)} km<br>${span.count} accidents in this 1 km section`,
           },
         }),
