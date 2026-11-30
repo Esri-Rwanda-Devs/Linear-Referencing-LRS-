@@ -13,6 +13,8 @@ import {
 } from "../../../config";
 import { markerSymbol } from "../../mapping/icons";
 import {
+  ACCIDENT_LAYER,
+  loadAccidentHotspots,
   loadBoundaryExtent,
   loadBoundaryGeometry,
   loadModules,
@@ -408,6 +410,8 @@ export default function OverviewMap({
   const districtLayerRef = useRef(null);
   const highlightRef = useRef(null);
   const routeLabelsRef = useRef(null);
+  const hotspotLayerRef = useRef(null);
+  const [hotspots, setHotspots] = useState(null);
   const fieldsRef = useRef({});
   const focusRef = useRef(() => {});
   const homeTargetRef = useRef(RWANDA);
@@ -522,9 +526,24 @@ export default function OverviewMap({
           listMode: "hide",
         });
         routeLabelsRef.current = routeLabels;
+        // Red (>15) / yellow (5–15) last-month accident sections, 1 km from each route start.
+        const hotspotLayer = new GraphicsLayer({
+          id: "overview-accident-hotspots",
+          listMode: "hide",
+        });
+        hotspotLayerRef.current = hotspotLayer;
+        const accidentIndex = assetLayers.findIndex(
+          (layer) => layer.id === `overview-${ACCIDENT_LAYER}`,
+        );
+        const layersInOrder = [...assetLayers];
+        layersInOrder.splice(
+          accidentIndex >= 0 ? accidentIndex : layersInOrder.length,
+          0,
+          hotspotLayer,
+        );
         const map = new Map({
           basemap: "satellite",
-          layers: [districtLayer, ...assetLayers, highlight, routeLabels],
+          layers: [districtLayer, ...layersInOrder, highlight, routeLabels],
         });
         view = new MapView({
           container: host.current,
@@ -597,6 +616,7 @@ export default function OverviewMap({
       districtLayerRef.current = null;
       highlightRef.current = null;
       routeLabelsRef.current = null;
+      hotspotLayerRef.current = null;
       view?.destroy();
     };
   }, []);
@@ -834,6 +854,86 @@ export default function OverviewMap({
     segmentFocus?.label,
   ]);
 
+  // Load the network-wide accident sections once the map is up.
+  useEffect(() => {
+    if (!ready) return undefined;
+    let dead = false;
+    loadAccidentHotspots()
+      .then((result) => {
+        if (!dead) setHotspots(result);
+      })
+      .catch((error) =>
+        console.warn("[Overview] Accident sections failed", error),
+      );
+    return () => {
+      dead = true;
+    };
+  }, [ready]);
+
+  /** Accidents inside a red/yellow section are drawn by the section, not as points. */
+  const hiddenAccidentKey = (hotspots?.hiddenOids || [])
+    .filter((oid) => Number.isFinite(oid))
+    .sort((a, b) => a - b)
+    .join(",");
+  const withoutHotspotPoints = (layerId, where, layer) => {
+    if (layerId !== ACCIDENT_LAYER || !hiddenAccidentKey) return where;
+    const oidField = layer?.objectIdField || "OBJECTID";
+    const clause = `${oidField} NOT IN (${hiddenAccidentKey})`;
+    return where ? `(${where}) AND ${clause}` : clause;
+  };
+
+  const accidentsOn = Boolean(
+    choices.find((item) => item.def.id === ACCIDENT_LAYER)?.on,
+  );
+  useEffect(() => {
+    const layer = hotspotLayerRef.current;
+    const Graphic = GraphicRef.current;
+    const Polyline = PolylineRef.current;
+    if (!ready || !layer || !Graphic || !Polyline) return;
+    layer.removeAll();
+    layer.visible = accidentsOn;
+    (hotspots?.spans || []).forEach((span) => {
+      const geometry = new Polyline({
+        paths: [span.path],
+        spatialReference: { wkid: 4326 },
+      });
+      const attributes = {
+        route: span.routeId,
+        count: span.count,
+        from: span.from,
+        to: span.to,
+      };
+      layer.addMany([
+        new Graphic({
+          geometry,
+          attributes,
+          symbol: {
+            type: "simple-line",
+            color: [255, 255, 255, 1],
+            width: 9,
+            cap: "round",
+            join: "round",
+          },
+        }),
+        new Graphic({
+          geometry,
+          attributes,
+          symbol: {
+            type: "simple-line",
+            color: span.ink,
+            width: 5.5,
+            cap: "round",
+            join: "round",
+          },
+          popupTemplate: {
+            title: `${span.label} accidents · last month`,
+            content: `<b>${escapeHtml(span.routeId)}</b> · ${span.from.toFixed(0)}–${span.to.toFixed(2)} km<br>${span.count} accidents in this 1 km section`,
+          },
+        }),
+      ]);
+    });
+  }, [ready, hotspots, accidentsOn]);
+
   const filterKey = choices
     .map((item) => `${item.def.id}:${item.on ? 1 : 0}:${item.where || ""}`)
     .join("|");
@@ -844,11 +944,11 @@ export default function OverviewMap({
       const layer = layersRef.current.get(def.id);
       if (!layer) return;
       layer.visible = on;
-      const next = where || null;
+      const next = withoutHotspotPoints(def.id, where || null, layer);
       if ((layer.definitionExpression || null) !== next)
         layer.definitionExpression = next;
     });
-  }, [ready, filterKey]);
+  }, [ready, filterKey, hiddenAccidentKey]);
 
   // Zoom to the analysis road as soon as road + chart filters are on the layers.
   useEffect(() => {
@@ -862,7 +962,7 @@ export default function OverviewMap({
       const layer = layersRef.current.get(def.id);
       if (!layer) return;
       layer.visible = on;
-      const next = where || null;
+      const next = withoutHotspotPoints(def.id, where || null, layer);
       if ((layer.definitionExpression || null) !== next)
         layer.definitionExpression = next;
     });
