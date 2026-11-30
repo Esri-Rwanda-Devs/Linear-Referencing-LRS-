@@ -78,6 +78,16 @@ export function attachEndOnRoad(vertices, roadVertices) {
   return next;
 }
 
+/** Move the start of the reserve to the closest point on the road. */
+export function attachStartOnRoad(vertices, roadVertices) {
+  if (!vertices?.length || !roadVertices || roadVertices.length < 2) return vertices || [];
+  const near = closestOnPath(roadVertices, vertices[0]);
+  if (!near) return vertices;
+  const next = vertices.map((point) => [point[0], point[1]]);
+  next[0] = [near.point[0], near.point[1]];
+  return next;
+}
+
 /** The part of the road between the new reserve's start and end, so the reserve lies on the road. */
 export function alignOverRoad(vertices, roadVertices) {
   if (!vertices || vertices.length < 2 || !roadVertices || roadVertices.length < 2) return null;

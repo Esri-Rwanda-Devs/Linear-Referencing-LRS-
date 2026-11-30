@@ -1167,7 +1167,11 @@ export function overviewWhere(spec, boundary, typeNeedle = "", extras = {}) {
         ? VALUE_FIELD_ALIASES[PAVEMENT_LAYER_ID]?.[0]
         : null);
     const clause = typeEqualsClause(fieldName, spec?.value?.type, typeValue);
-    if (clause) parts.push(clause);
+    // Drainage: a segment matches when either side (LHS or RHS) has the value.
+    const alt = extras.typeAltField
+      ? typeEqualsClause(extras.typeAltField, spec?.value?.type, typeValue)
+      : "";
+    if (clause) parts.push(alt ? `(${clause} OR ${alt})` : clause);
   }
   const roadFields = (spec?.roadFields || []).length
     ? spec.roadFields
@@ -1613,10 +1617,26 @@ function drainagePair(fields, mode = "type") {
   return null;
 }
 
+/** A segment's score: the numeric column, else the midpoint of a range label like "Fair(25-50)". */
+function segmentScore(raw, rangeText) {
+  const direct =
+    raw === null || raw === undefined || String(raw).trim() === ""
+      ? NaN
+      : Number(raw);
+  if (Number.isFinite(direct)) return direct;
+  const text = String(rangeText ?? "");
+  const numbers = (text.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+  if (!numbers.length) return NaN;
+  if (numbers.length >= 2) return (numbers[0] + numbers[1]) / 2;
+  return numbers[0];
+}
+
 /**
  * Per-road length and type breakdown for a line-event layer (no geometry).
  * options.valueField — override category column (pavement_type, pci_range, …)
  * options.drainageMode — "type" | "condition" (LHS + RHS)
+ * options.numericField — numeric score averaged by length per road (avgScore)
+ * options.pavedField — paved/unpaved column; road.paved is true when ≥ half is paved
  * Drainage always reads both LHS and RHS with the same type colours.
  */
 export async function loadLineEventRoadStats(
@@ -1662,6 +1682,15 @@ export async function loadLineEventRoadStats(
   const lengthField = fields.find((field) =>
     /^(lenght_km|length_km|lengthkm)$/i.test(field.name),
   )?.name;
+  // Optional numeric score (PCI / IRI) averaged by segment length per road.
+  const fieldByName = (name) => {
+    const wanted = String(name || "").trim().toLowerCase();
+    return wanted
+      ? fields.find((field) => field.name.toLowerCase() === wanted) || null
+      : null;
+  };
+  const numericField = fieldByName(options.numericField);
+  const pavedField = fieldByName(options.pavedField);
   const outFields = [
     ...new Set(
       [
@@ -1669,6 +1698,8 @@ export async function loadLineEventRoadStats(
         routeField,
         nameField,
         value?.name,
+        numericField?.name,
+        pavedField?.name,
         dualDrain ? drain.lhs.name : null,
         dualDrain ? drain.rhs.name : null,
         widthField?.name,
@@ -1701,6 +1732,8 @@ export async function loadLineEventRoadStats(
   };
 
   const roads = new Map();
+  // One OBJECTID → one count on its road (never tally the same segment twice).
+  const seenSegments = new Set();
   (features || []).forEach((feature) => {
     const attrs = feature.attributes || {};
     const routeId = routeField ? String(attrs[routeField] ?? "").trim() : "";
@@ -1711,6 +1744,16 @@ export async function loadLineEventRoadStats(
     const name = nameField ? String(attrs[nameField] ?? "").trim() : "";
     const key = code || routeId || name;
     if (!key) return;
+    const oid =
+      attributeOf(attrs, "objectid") ??
+      attributeOf(attrs, "OBJECTID") ??
+      attributeOf(attrs, "fid");
+    const segmentKey =
+      oid != null && String(oid).trim() !== ""
+        ? `${routeKey(key)}:${String(oid).trim()}`
+        : "";
+    if (segmentKey && seenSegments.has(segmentKey)) return;
+    if (segmentKey) seenSegments.add(segmentKey);
     let km = Number(attributeOf(attrs, lengthField));
     if (!(Number.isFinite(km) && km > 0) && plan.kind === "measure") {
       const from = Number(attributeOf(attrs, plan.from));
@@ -1720,9 +1763,10 @@ export async function loadLineEventRoadStats(
       }
     }
     if (!Number.isFinite(km) || km < 0) km = 0;
-    const id = key.toLowerCase();
+    // Prefer road_code so route-id aliases of the same road merge into one row.
+    const id = routeKey(code || key);
     const entry = roads.get(id) || {
-      key,
+      key: code || key,
       code: code || key,
       name,
       label: code || name || routeId || key,
@@ -1732,10 +1776,34 @@ export async function loadLineEventRoadStats(
       speedKmSum: 0,
       speedLen: 0,
       avgSpeed: null,
+      scoreSum: 0,
+      scoreLen: 0,
+      pavedKm: 0,
+      surfaceKm: 0,
     };
     if (name && !entry.name) entry.name = name;
+    if (code && !entry.code) entry.code = code;
     entry.segments += 1;
     entry.totalKm += km;
+    if (options.numericField && km > 0) {
+      const score = segmentScore(
+        numericField ? attributeOf(attrs, numericField.name) : null,
+        value?.name ? attributeOf(attrs, value.name) : null,
+      );
+      if (Number.isFinite(score)) {
+        entry.scoreSum += score * km;
+        entry.scoreLen += km;
+      }
+    }
+    if (pavedField && km > 0) {
+      const surface = String(attributeOf(attrs, pavedField.name) ?? "")
+        .trim()
+        .toLowerCase();
+      if (surface) {
+        entry.surfaceKm += km;
+        if (surface === "paved") entry.pavedKm += km;
+      }
+    }
 
     if (dualDrain) {
       const lhs = typeName(
@@ -1780,6 +1848,9 @@ export async function loadLineEventRoadStats(
       ...road,
       avgSpeed:
         road.speedLen > 0 ? Math.round(road.speedKmSum / road.speedLen) : null,
+      // Σ(score × segment km) / Σ segment km — each segment weighted by its share of the road.
+      avgScore: road.scoreLen > 0 ? road.scoreSum / road.scoreLen : null,
+      paved: road.surfaceKm > 0 ? road.pavedKm * 2 >= road.surfaceKm : null,
     }))
     .sort((a, b) => b.totalKm - a.totalKm);
 }

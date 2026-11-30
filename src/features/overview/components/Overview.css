@@ -331,6 +331,13 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+.ov-count-col b small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
 .ov-count-col:hover i {
   filter: brightness(1.08);
 }

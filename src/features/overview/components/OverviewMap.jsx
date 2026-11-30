@@ -13,6 +13,9 @@ import {
   VALUE_COLORS,
 } from "../../../config";
 import { markerSymbol } from "../../mapping/icons";
+import { borderedLineSymbol } from "../../mapping/lineSymbols";
+
+const CARRIAGEWAY_ID = 3;
 import {
   ACCIDENT_LAYER,
   loadAccidentHotspots,
@@ -121,13 +124,16 @@ function lineRenderer(def, valueField, colorMap = null) {
   if (!colors || !valueField?.name || def.kind !== "line" || def.route) {
     return {
       type: "simple",
-      symbol: {
-        type: "simple-line",
-        color: cssToRgb(def.color),
-        width,
-        cap: "round",
-        join: "round",
-      },
+      symbol:
+        def.id === CARRIAGEWAY_ID
+          ? borderedLineSymbol(cssToRgb(def.color), width)
+          : {
+              type: "simple-line",
+              color: cssToRgb(def.color),
+              width,
+              cap: "round",
+              join: "round",
+            },
     };
   }
   const safe = String(valueField.name).replace(/"/g, "");
@@ -175,21 +181,29 @@ function lineRenderer(def, valueField, colorMap = null) {
       Math.max(width, needsStatus ? 3.6 : 3.2),
       widths,
     );
+    const lineColor = keepBlack ? cssToRgb(color, 0.98) : mapLineColor(color);
     return {
       value: key,
-      symbol: {
-        type: "simple-line",
-        color: keepBlack ? cssToRgb(color, 0.98) : mapLineColor(color),
-        width: lineWidth,
-        cap: "round",
-        join: "round",
-      },
+      // Carriageway lines get a dark border on both sides.
+      symbol:
+        def.id === CARRIAGEWAY_ID
+          ? borderedLineSymbol(lineColor, lineWidth)
+          : {
+              type: "simple-line",
+              color: lineColor,
+              width: lineWidth,
+              cap: "round",
+              join: "round",
+            },
     };
   });
   return {
     type: "unique-value",
     valueExpression,
-    defaultSymbol: fallback,
+    defaultSymbol:
+      def.id === CARRIAGEWAY_ID
+        ? borderedLineSymbol(fallback.color, width)
+        : fallback,
     uniqueValueInfos: infos,
   };
 }
@@ -224,6 +238,7 @@ function layerChoice(
   typeRoadKeys = [],
   roadIds = [],
   pavementField = "paved_band",
+  drainageMode = "type",
 ) {
   const typeOn = Boolean(String(typeValue || "").trim());
   const roadOn = Boolean(String(roadKey || "").trim());
@@ -231,17 +246,17 @@ function layerChoice(
     !roadOn && Array.isArray(typeRoadKeys) && typeRoadKeys.length > 0;
   const isLineish = def.kind === "line";
   const isRoute = Boolean(def.route);
-  // Road-level Fully/Partially bands — filter by road list, not attribute value.
-  // Keep in sync with Overview usesRoadBands (Type / Surface / PCI / Paved band).
+  // Road-level classes (Fully/Partially bands, PCI class) — filter by road list,
+  // not attribute value. Keep in sync with Overview usesRoadBands.
+  // Speed and Drainage are segment-level: the value filters the segments.
   const bandAnalysis =
     def.id === 3 ||
-    def.id === 14 ||
-    def.id === 6 ||
     (def.id === PAVEMENT_LAYER_ID &&
       (pavementField === "paved_band" ||
         pavementField === "pavement_type" ||
         pavementField === "surface_type" ||
-        pavementField === "pci"));
+        pavementField === "pci" ||
+        pavementField === "iri"));
   // When Line event is "all" but a type is set, treat Pavement as the focus layer
   // (paved/unpaved) or keep the explicit focus id.
   const focusId = (() => {
@@ -324,8 +339,32 @@ function layerChoice(
       (roadPoint && fieldsReady && roadColumns));
   const applyRoadList =
     typeRoadsOn && (isRoute || (bandAnalysis && isFocusLayer));
+  // Drainage bars are per side ("lhs · unlined"): filter that side's column.
+  const drainSides =
+    applyType && def.id === 6
+      ? (() => {
+          const sides = DRAINAGE_FIELDS[drainageMode] || DRAINAGE_FIELDS.type;
+          const lhs =
+            drainageMode === "type" && /lhs/i.test(spec?.value?.name || "")
+              ? spec.value.name
+              : sides.lhs[0];
+          const rhs = lhs.replace(/lhs/i, (side) =>
+            side === "LHS" ? "RHS" : side === "Lhs" ? "Rhs" : "rhs",
+          );
+          const picked = String(typeValue || "").match(
+            /^(lhs|rhs)\s*[·:.-]\s*(.+)$/i,
+          );
+          if (!picked) return { field: lhs, alt: rhs, value: typeValue };
+          return {
+            field: picked[1].toLowerCase() === "rhs" ? rhs : lhs,
+            alt: "",
+            value: picked[2].trim(),
+          };
+        })()
+      : null;
   const extras = {
-    typeValue: applyType ? typeValue : "",
+    typeValue: applyType ? (drainSides ? drainSides.value : typeValue) : "",
+    typeAltField: drainSides ? drainSides.alt : "",
     layerId: applyType ? def.id : null,
     roadKey: applyRoad ? roadKey : "",
     roadKeys: applyRoadList ? typeRoadKeys : [],
@@ -353,7 +392,12 @@ function layerChoice(
             type: baseSpec?.value?.type || "esriFieldTypeString",
           },
         }
-      : baseSpec;
+      : drainSides
+        ? {
+            ...baseSpec,
+            value: { name: drainSides.field, type: "esriFieldTypeString" },
+          }
+        : baseSpec;
   const filter = overviewWhere(
     pavementSpec,
     boundary,
@@ -504,6 +548,8 @@ export default function OverviewMap({
           title: "District boundaries",
           customParameters: token ? { token } : undefined,
           opacity: 0.55,
+          // District boundaries are never drawn; the layer only serves area filters.
+          visible: false,
           outFields: ["district", "province"],
           labelsVisible: false,
           renderer: {
@@ -561,7 +607,8 @@ export default function OverviewMap({
         home.setAttribute("aria-label", "Fit the current filter");
         home.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.4 1.2 7.2h1.6V14h3.6V9.2h3.2V14h3.6V7.2h1.6L8 1.4Z"/></svg>`;
         home.addEventListener("click", () => focusRef.current());
-        view.ui.add(home, "top-right");
+        // Home sits directly under the zoom in / zoom out buttons.
+        view.ui.add(home, { position: "top-left", index: 1 });
         const basemapToggle = new BasemapToggle({
           view,
           nextBasemap: "gray-vector",
@@ -791,6 +838,7 @@ export default function OverviewMap({
         typeRoadKeys,
         roadIds,
         pavementField,
+        drainageMode,
       ),
     };
   });
@@ -1234,6 +1282,19 @@ export default function OverviewMap({
         ? Number(lineFocus)
         : PAVEMENT_LAYER_ID;
     const paintPavement = focusId === PAVEMENT_LAYER_ID;
+    // Speed and Drainage filter segments by value: the segments carry the
+    // colour, the matching routes stay as a quiet line underneath.
+    const segmentLevel = focusId === 14 || focusId === 6;
+    const quietNetwork = () => {
+      if (!network || !networkDef) return;
+      network.renderer = solidLine(networkDef.color || "#38bdf8", 1.6);
+      network.opacity = 0.55;
+      try {
+        network.refresh?.();
+      } catch {
+        /* ignore */
+      }
+    };
     if (pavement && pavementDef && paintPavement) {
       if (selectedColor) {
         // Clicked Surface / PCI / Paved band bar → map uses that colour.
@@ -1253,7 +1314,9 @@ export default function OverviewMap({
           pavementField === "paved_band" ? PAVEMENT_CATEGORY : focusSpec;
         if (fieldSpec?.field) {
           const distWidth =
-            pavementField === "pci" || roadKey ? 4.2 : pavementDef.width;
+            pavementField === "pci" || pavementField === "iri" || roadKey
+              ? 4.2
+              : pavementDef.width;
           pavement.renderer = lineRenderer(
             { ...pavementDef, width: distWidth },
             { name: fieldSpec.field },
@@ -1264,7 +1327,9 @@ export default function OverviewMap({
           // Keep network quiet so PCI/Surface segment colours read clearly.
           network.renderer = solidLine(networkDef.color || "#38bdf8", 1.1);
           network.opacity =
-            pavementField === "pci" || pavementField === "surface_type"
+            pavementField === "pci" ||
+            pavementField === "iri" ||
+            pavementField === "surface_type"
               ? 0.25
               : roadKey
                 ? 0.35
@@ -1288,7 +1353,10 @@ export default function OverviewMap({
       if (carriage && carriageDef) {
         if (selectedColor) {
           const w = lineWidthFor(carriageDef, selectedKey, roadKey ? 4.4 : 3.8);
-          carriage.renderer = solidLine(selectedColor, w);
+          carriage.renderer = {
+            type: "simple",
+            symbol: borderedLineSymbol(mapLineColor(selectedColor), w),
+          };
         } else {
           carriage.renderer = lineRenderer(
             carriageDef,
@@ -1316,15 +1384,8 @@ export default function OverviewMap({
           /* ignore */
         }
       }
-    } else if (network && selectedColor && !paintPavement) {
-      // Speed / Drainage band selection → colour the network.
-      network.renderer = solidLine(selectedColor, roadKey ? 4.4 : 3.8);
-      network.opacity = 0.95;
-      try {
-        network.refresh?.();
-      } catch {
-        /* ignore */
-      }
+    } else if (segmentLevel) {
+      quietNetwork();
     }
     const drainage = layersRef.current.get(6);
     if (drainage) {
@@ -1348,17 +1409,6 @@ export default function OverviewMap({
     roadKey,
     lineFocus,
   ]);
-
-  // Hide district administrative boundaries while a chart / road filter is active.
-  useEffect(() => {
-    if (!ready) return;
-    const district = districtLayerRef.current;
-    if (!district) return;
-    const filtering = Boolean(
-      String(typeValue || "").trim() || typeRoadsKey || roadKey,
-    );
-    district.visible = !filtering;
-  }, [ready, typeValue, typeRoadsKey, roadKey]);
 
   // Point layers without a road column: show only those within snapping distance of the road.
   const nearKey = choices
