@@ -415,9 +415,9 @@ function layerOf(def) {
     layerPromises.set(
       def.id,
       fetchLayerOnce(def)
-        .catch((error) => {
-          console.error(def.title, error);
-          failedLayers.add(def.title);
+      .catch((error) => {
+        console.error(def.title, error);
+        failedLayers.add(def.title);
           return {
             id: def.id,
             name: def.title,
@@ -430,10 +430,10 @@ function layerOf(def) {
             toField: null,
             def,
           };
-        })
-        .then((layer) => {
-          publishLayer(layer);
-          return layer;
+      })
+      .then((layer) => {
+        publishLayer(layer);
+        return layer;
         }),
     );
   }
@@ -475,8 +475,8 @@ async function queryFeatures(layerId, params, attempts = 4, service = LRS) {
           const response = await fetch(
             `${devUrl(service)}/${layerId}/query?${query}`,
           );
-          if (!response.ok) throw new Error(`Query failed ${response.status}`);
-          return response.json();
+        if (!response.ok) throw new Error(`Query failed ${response.status}`);
+        return response.json();
         },
         layerId === ROAD_ID ? 1 : 0,
       );
@@ -2078,12 +2078,12 @@ export async function adminAt(longitude, latitude) {
         y: latitude,
         spatialReference: { wkid: 4326 },
       }),
-      geometryType: "esriGeometryPoint",
-      inSR: "4326",
-      spatialRel: "esriSpatialRelIntersects",
-      outFields: "province,district,sector,cell,village",
-      returnGeometry: "false",
-      resultRecordCount: "1",
+    geometryType: "esriGeometryPoint",
+    inSR: "4326",
+    spatialRel: "esriSpatialRelIntersects",
+    outFields: "province,district,sector,cell,village",
+    returnGeometry: "false",
+    resultRecordCount: "1",
     },
     2,
     ADMIN,
@@ -2107,10 +2107,10 @@ export async function loadFeature(def, oid) {
   const data = await queryFeatures(
     def.id,
     {
-      where: `${oidField} = ${Number(oid)}`,
-      outFields: "*",
-      returnGeometry: "true",
-      outSR: "4326",
+    where: `${oidField} = ${Number(oid)}`,
+    outFields: "*",
+    returnGeometry: "true",
+    outSR: "4326",
     },
     2,
     service,
@@ -2125,7 +2125,7 @@ function editPayloadSummary(payload) {
       const features = JSON.parse(value);
       summary[key] = (Array.isArray(features) ? features : [features]).map(
         (feature) => ({
-          attributes: feature.attributes || null,
+        attributes: feature.attributes || null,
           geometry: !feature.geometry
             ? null
             : feature.geometry.x != null
@@ -2518,11 +2518,11 @@ export async function loadRoute(routeId) {
   if (!routeField) throw new Error("Road Network has no route id field");
   const features = (
     await queryPages(ROAD_ID, {
-      where: whereEquals(routeField, routeId, routeType),
-      outFields: "*",
-      returnGeometry: "true",
-      returnTrueCurves: "true",
-      resultRecordCount: "200",
+    where: whereEquals(routeField, routeId, routeType),
+    outFields: "*",
+    returnGeometry: "true",
+    returnTrueCurves: "true",
+    resultRecordCount: "200",
     })
   ).filter(hasGeometry);
   if (!features.length)
@@ -2589,7 +2589,7 @@ function routeIds(route) {
   return [
     ...new Set(
       [route.id, route.trajectory, route.code]
-        .map((value) => String(value ?? "").trim())
+    .map((value) => String(value ?? "").trim())
         .filter((value) => value && value !== "Road Network"),
     ),
   ];
@@ -2667,8 +2667,8 @@ export async function featuresForRoute(def, route) {
     const extra = await queryPages(
       def.id,
       {
-        ...geometry,
-        where: "1=1",
+      ...geometry,
+      where: "1=1",
         geometry: JSON.stringify({
           xmin: box.minX,
           ymin: box.minY,
@@ -2676,9 +2676,9 @@ export async function featuresForRoute(def, route) {
           ymax: box.maxY,
           spatialReference: { wkid: 4326 },
         }),
-        geometryType: "esriGeometryEnvelope",
-        inSR: "4326",
-        spatialRel: "esriSpatialRelIntersects",
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
       },
       2,
       service,
@@ -2701,8 +2701,8 @@ export async function featuresForRoute(def, route) {
       await queryPages(
         def.id,
         {
-          ...geometry,
-          where: "1=1",
+      ...geometry,
+      where: "1=1",
           geometry: JSON.stringify({
             xmin: box.minX,
             ymin: box.minY,
@@ -2710,9 +2710,9 @@ export async function featuresForRoute(def, route) {
             ymax: box.maxY,
             spatialReference: { wkid: 4326 },
           }),
-          geometryType: "esriGeometryEnvelope",
-          inSR: "4326",
-          spatialRel: "esriSpatialRelIntersects",
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
         },
         3,
         service,
@@ -2733,8 +2733,8 @@ export async function featuresForRoute(def, route) {
       await queryPages(
         def.id,
         {
-          ...geometry,
-          where: "1=1",
+      ...geometry,
+      where: "1=1",
           geometry: JSON.stringify({
             xmin: box.minX,
             ymin: box.minY,
@@ -2742,9 +2742,9 @@ export async function featuresForRoute(def, route) {
             ymax: box.maxY,
             spatialReference: { wkid: 4326 },
           }),
-          geometryType: "esriGeometryEnvelope",
-          inSR: "4326",
-          spatialRel: "esriSpatialRelIntersects",
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
         },
         2,
         service,
@@ -2764,8 +2764,8 @@ export async function loadEvents(route) {
   const layers = await Promise.all(
     defs.map((def) =>
       featuresForRoute(def, route).catch((error) => {
-        console.error(def.title, error);
-        failedLayers.add(def.title);
+    console.error(def.title, error);
+    failedLayers.add(def.title);
         return {
           id: def.id,
           name: def.title,
@@ -2786,7 +2786,7 @@ export async function loadEvents(route) {
     features.forEach((feature, index) => {
       const name =
         layer.id === 14
-          ? String(maxSpeedValue(feature.attributes))
+        ? String(maxSpeedValue(feature.attributes))
           : layer.id === 3
             ? carriagewayType(feature.attributes) || "Carriageway"
             : layer.id === 20
@@ -3292,7 +3292,7 @@ export function hotspotSpans(measures) {
       taken[index] = true;
     const from = sorted[window.start];
     const to = sorted[window.end];
-    const pad = to - from < 0.12 ? 0.08 : 0.03;
+      const pad = to - from < 0.12 ? 0.08 : 0.03;
     spans.push({
       from: from - pad,
       to: to + pad,
@@ -3430,14 +3430,14 @@ export function summariseSegment(events, from, to) {
         (sum, value) => sum + value,
         0,
       );
-      const values = [...layer.byName.entries()]
+    const values = [...layer.byName.entries()]
         .map(([name, value]) => ({
           name,
           km: value,
           share: coveredKm ? value / coveredKm : 0,
           color: layer.colors?.get(name) || layer.color,
         }))
-        .sort((a, b) => b.km - a.km);
+      .sort((a, b) => b.km - a.km);
       return {
         layerId: layer.layerId,
         title: layer.title,

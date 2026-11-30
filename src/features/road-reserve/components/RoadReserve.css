@@ -244,8 +244,33 @@
 .rr-cost i { display: block; height: 8px; border-radius: 99px; background: var(--color-surface-muted); overflow: hidden; }
 .rr-cost i b { display: block; height: 100%; }
 .rr-total { display: flex; justify-content: space-between; margin-top: 8px; font-size: 14px; color: var(--color-text-strong); }
-.rr-next { display: grid; gap: 6px; }
-.rr-next button { text-align: left; }
+.rr-next { display: grid; gap: 8px; }
+.rr-next button {
+  text-align: left;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--color-surface-muted) 70%, var(--color-surface));
+  color: var(--color-text-strong);
+  font-weight: 650;
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.rr-next button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-border));
+  color: var(--color-text-strong);
+}
+.rr-next button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: color-mix(in srgb, var(--color-surface-muted) 50%, transparent);
+  color: var(--color-text-muted);
+}
 .rr-maphead {
   position: absolute; z-index: 6; top: 8px; left: 8px; right: 8px;
   display: flex; align-items: center; gap: 8px; pointer-events: none;

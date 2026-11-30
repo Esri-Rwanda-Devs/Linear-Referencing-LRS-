@@ -229,11 +229,16 @@ function layerChoice(
   const isLineish = def.kind === "line";
   const isRoute = Boolean(def.route);
   // Road-level Fully/Partially bands — filter by road list, not attribute value.
+  // Keep in sync with Overview usesRoadBands (Type / Surface / PCI / Paved band).
   const bandAnalysis =
-    (pavementField === "paved_band" && def.id === PAVEMENT_LAYER_ID) ||
     def.id === 3 ||
     def.id === 14 ||
-    def.id === 6;
+    def.id === 6 ||
+    (def.id === PAVEMENT_LAYER_ID &&
+      (pavementField === "paved_band" ||
+        pavementField === "pavement_type" ||
+        pavementField === "surface_type" ||
+        pavementField === "pci"));
   // When Line event is "all" but a type is set, treat Pavement as the focus layer
   // (paved/unpaved) or keep the explicit focus id.
   const focusId = (() => {
@@ -769,39 +774,6 @@ export default function OverviewMap({
     };
   });
 
-  useEffect(() => {
-    if (!roadKey) setRoadLine(null);
-    if (!ready || !roadKey || !PolylineRef.current) return undefined;
-    let dead = false;
-    setNote(`Zooming to road ${roadKey}…`);
-    loadPavementRoad(roadKey)
-      .then(async (features) => {
-        if (dead || !viewRef.current) return;
-        const paths = (features || [])
-          .flatMap((feature) => feature.geometry?.paths || [])
-          .filter((path) => path?.length > 1);
-        if (!paths.length) {
-          setNote(`No pavement geometry for ${roadKey}.`);
-          return;
-        }
-        const line = new PolylineRef.current({
-          paths,
-          spatialReference: { wkid: 4326 },
-        });
-        setRoadLine(line);
-        await viewRef.current
-          .goTo({ target: line, padding: FIT_PADDING }, { duration: 550 })
-          .catch(() => {});
-        if (!dead) setNote(`Road ${roadKey} on the map`);
-      })
-      .catch(() => {
-        if (!dead) setNote(`Could not load road ${roadKey}.`);
-      });
-    return () => {
-      dead = true;
-    };
-  }, [ready, roadKey, roadZoomNonce]);
-
   // Zoom to a clicked line-event segment along the selected road.
   useEffect(() => {
     const objectId = Number(segmentFocus?.objectId);
@@ -877,6 +849,120 @@ export default function OverviewMap({
         layer.definitionExpression = next;
     });
   }, [ready, filterKey]);
+
+  // Zoom to the analysis road as soon as road + chart filters are on the layers.
+  useEffect(() => {
+    if (!roadKey) setRoadLine(null);
+    if (!ready || !roadKey) return undefined;
+    let dead = false;
+    setNote(`Zooming to road ${roadKey}…`);
+
+    // Keep layer definitionExpressions in sync before querying extent.
+    choicesRef.current.forEach(({ def, on, where }) => {
+      const layer = layersRef.current.get(def.id);
+      if (!layer) return;
+      layer.visible = on;
+      const next = where || null;
+      if ((layer.definitionExpression || null) !== next)
+        layer.definitionExpression = next;
+    });
+
+    const focusId =
+      lineFocus !== "all" && Number.isFinite(Number(lineFocus))
+        ? Number(lineFocus)
+        : PAVEMENT_LAYER_ID;
+    const networkId = LRS_LAYER_DEFS.find((item) => item.route)?.id;
+    const layerIds = [
+      ...new Set(
+        [focusId, PAVEMENT_LAYER_ID, networkId].filter((id) => id != null),
+      ),
+    ];
+
+    const zoomFromLayers = async () => {
+      const view = viewRef.current;
+      if (!view) return false;
+      for (const id of layerIds) {
+        const layer = layersRef.current.get(id);
+        if (!layer) continue;
+        const where = layer.definitionExpression || "1=1";
+        try {
+          const result = await layer.queryExtent({ where });
+          if (dead) return true;
+          if (result?.extent && result.count > 0) {
+            await view
+              .goTo(
+                { target: result.extent, padding: FIT_PADDING },
+                { duration: 450 },
+              )
+              .catch(() => {});
+            if (!dead) setNote(`Road ${roadKey} on the map`);
+            return true;
+          }
+        } catch {
+          /* try next layer */
+        }
+      }
+      return false;
+    };
+
+    zoomFromLayers()
+      .then(async (hit) => {
+        if (dead) return;
+        if (!hit && PolylineRef.current) {
+          const features = await loadPavementRoad(roadKey).catch(() => []);
+          if (dead || !viewRef.current) return;
+          const paths = (features || [])
+            .flatMap((feature) => feature.geometry?.paths || [])
+            .filter((path) => path?.length > 1);
+          if (!paths.length) {
+            setNote(`No geometry for ${roadKey}.`);
+            return;
+          }
+          const line = new PolylineRef.current({
+            paths,
+            spatialReference: { wkid: 4326 },
+          });
+          setRoadLine(line);
+          await viewRef.current
+            .goTo({ target: line, padding: FIT_PADDING }, { duration: 450 })
+            .catch(() => {});
+          if (!dead) setNote(`Road ${roadKey} on the map`);
+          return;
+        }
+        // Still load the road line for nearby point snapping.
+        if (!PolylineRef.current) return;
+        loadPavementRoad(roadKey)
+          .then((features) => {
+            if (dead) return;
+            const paths = (features || [])
+              .flatMap((feature) => feature.geometry?.paths || [])
+              .filter((path) => path?.length > 1);
+            if (!paths.length) return;
+            setRoadLine(
+              new PolylineRef.current({
+                paths,
+                spatialReference: { wkid: 4326 },
+              }),
+            );
+          })
+          .catch(() => {});
+      })
+      .catch(() => {
+        if (!dead) setNote(`Could not zoom to ${roadKey}.`);
+      });
+
+    return () => {
+      dead = true;
+    };
+  }, [
+    ready,
+    roadKey,
+    roadZoomNonce,
+    typeValue,
+    lineFocus,
+    pavementField,
+    drainageMode,
+  ]);
 
   // One route-code label per filtered road (not one label per segment).
   const typeRoadsKey = Array.isArray(typeRoadKeys)

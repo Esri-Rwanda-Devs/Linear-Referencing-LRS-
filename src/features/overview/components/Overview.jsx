@@ -2386,14 +2386,18 @@ export default function Overview({ query = "", onQuery }) {
                 setRoadQuery(road.code || road.label || key);
                 setRoadFromAnalysis(true);
                 setRoadZoomNonce((value) => value + 1);
-                // Hide solid network so pavement condition colours show along the road.
+                // Keep analysis filters; show focus layer, hide solid network.
+                const focusId = Number(statsLayerId);
                 const networkId = LRS_LAYER_DEFS.find((def) => def.route)?.id;
-                if (networkId != null) {
-                  setMuted((current) =>
-                    current.includes(networkId)
-                      ? current
-                      : [...current, networkId],
-                  );
+                setMuted((current) => {
+                  let next = current.filter((id) => id !== focusId);
+                  if (networkId != null && !next.includes(networkId)) {
+                    next = [...next, networkId];
+                  }
+                  return next;
+                });
+                if (Number.isFinite(focusId)) {
+                  setLineFocus(String(focusId));
                 }
               }}
             />
