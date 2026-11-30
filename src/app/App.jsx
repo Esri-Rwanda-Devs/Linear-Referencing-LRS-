@@ -54,14 +54,14 @@ import Sidebar from "../components/layout/Sidebar";
 import ProfileMenu from "../components/layout/ProfileMenu";
 import LoginGate from "../components/layout/LoginGate";
 import CostPlan from "../features/road-reserve/components/CostPlan";
-import PavementPanel from "../features/pavement/components/PavementPanel";
+import PavementApp from "../features/pavement/PavementApp";
 import Overview from "../features/overview/components/Overview";
 import TrafficApp from "../features/traffic/TrafficApp";
 import {
   alignOverRoad,
   appendVertex,
   applyRates,
-  attachEndOnRoad,
+  attachStartOnRoad,
   lineLengthM,
 } from "../features/cost/utils/corridor";
 import { assetIcons } from "../assets";
@@ -331,6 +331,8 @@ export default function App() {
   const [compensationPct, setCompensationPct] = useState(COMPENSATION_PERCENT);
   const [contingencyPct, setContingencyPct] = useState(10);
   const [reserveSection, setReserveSection] = useState("budget");
+  /** Parcel clicked on the map; the nonce re-highlights the same parcel on a second click. */
+  const [pickedParcel, setPickedParcel] = useState({ key: "", nonce: 0 });
   const [planSnap, setPlanSnap] = useState(false);
   const defaultHiddenLayers = () =>
     LRS_LAYER_DEFS.filter((layer) => !layer.route && !layer.visible).map(
@@ -1265,14 +1267,12 @@ export default function App() {
       )
       .finally(() => setPlanBusy(false));
   };
-  const snappedPlanPoint = (longitude, latitude, finish = false) => {
+  // Snap puts only the start point (first click) on the road; the end stays where it is drawn.
+  const snappedPlanPoint = (longitude, latitude) => {
     const point = [longitude, latitude];
-    if (!planSnapRef.current || !route?.vertices?.length || !finish)
-      return point;
-    const current = planVerticesRef.current;
-    if (!current.length) return point;
-    const tied = attachEndOnRoad([...current, point], route.vertices);
-    return tied[tied.length - 1] || point;
+    if (!planSnapRef.current || !route?.vertices?.length) return point;
+    if (planVerticesRef.current.length) return point;
+    return attachStartOnRoad([point], route.vertices)[0];
   };
   const mapRef = useRoadMap({
     mapApi,
@@ -1323,7 +1323,7 @@ export default function App() {
     onPlanFinish: (longitude, latitude) => {
       const next = appendVertex(
         planVerticesRef.current,
-        snappedPlanPoint(longitude, latitude, true),
+        snappedPlanPoint(longitude, latitude),
       );
       if (next.length < 2) return;
       planVerticesRef.current = next;
@@ -1338,7 +1338,7 @@ export default function App() {
     onPlanCommit: (vertices) => {
       const next =
         planSnapRef.current && route?.vertices?.length
-          ? attachEndOnRoad(vertices, route.vertices)
+          ? attachStartOnRoad(vertices, route.vertices)
           : vertices;
       planVerticesRef.current = next;
       setPlanVertices(next);
@@ -1365,6 +1365,10 @@ export default function App() {
         : planShowAll
           ? planOptions.filter((option) => option.report).map((option) => ({ report: option.report, name: option.label || "" }))
           : null,
+    onParcelPick: costPage
+      ? (key) =>
+          setPickedParcel((current) => ({ key, nonce: current.nonce + 1 }))
+      : null,
   });
 
   const shownEvents = useMemo(() => {
@@ -1586,7 +1590,7 @@ export default function App() {
         }}
       />
       <div
-        className={`app${editingPage ? " page-edit" : ""}${overviewPage ? " page-overview" : ""}${trafficPage ? " page-traffic" : ""}${costPage ? " page-reserve" : ""}${costPage && reserveSection !== "budget" ? " page-reserve-board" : ""}`}
+        className={`app${editingPage ? " page-edit" : ""}${overviewPage ? " page-overview" : ""}${trafficPage ? " page-traffic" : ""}${costPage ? " page-reserve" : ""}${costPage && reserveSection !== "budget" ? " page-reserve-board" : ""}${pavementPage ? " page-pms" : ""}`}
       >
         <header className="topbar">
           <div>
@@ -1687,6 +1691,7 @@ export default function App() {
           {costPage && (
             <CostPlan
               section={reserveSection}
+              pickedParcel={pickedParcel}
               onLayout={() => mapApi.current?.view?.resize?.()}
               onSection={setReserveSection}
               catalog={catalog}
@@ -1837,25 +1842,17 @@ export default function App() {
                 if (!next) return;
                 if (!route?.vertices?.length) {
                   setStatus(
-                    "Select a base road. Snap joins the end of the new reserve to it.",
+                    "Select a base road. Snap puts the start of the new reserve on it.",
                   );
                   return;
                 }
                 if (planVerticesRef.current.length >= 2) {
                   const current = planVerticesRef.current;
-                  const tied = attachEndOnRoad(current, route.vertices);
-                  const moved =
-                    lineLengthM(
-                      current[current.length - 1],
-                      tied[tied.length - 1],
-                    ) > 0.5;
+                  const tied = attachStartOnRoad(current, route.vertices);
+                  const moved = lineLengthM(current[0], tied[0]) > 0.5;
                   planVerticesRef.current = tied;
                   setPlanVertices(tied);
-                  if (!moved)
-                    setStatus(
-                      "Aim the last part of the reserve at the road. Snap keeps that direction and joins the end.",
-                    );
-                  else measurePlan(tied, planWidthRef.current);
+                  if (moved) measurePlan(tied, planWidthRef.current);
                 }
               }}
               onAlign={() => {
@@ -1944,7 +1941,7 @@ export default function App() {
                 if (planVerticesRef.current.length < 2) return;
                 const vertices =
                   planSnap && route?.vertices?.length
-                    ? attachEndOnRoad(planVerticesRef.current, route.vertices)
+                    ? attachStartOnRoad(planVerticesRef.current, route.vertices)
                     : planVerticesRef.current;
                 planVerticesRef.current = vertices;
                 setPlanVertices(vertices);
@@ -2182,7 +2179,7 @@ export default function App() {
               }
             />
           )}
-          {pavementPage && <PavementPanel mapApi={mapApi} />}
+          {pavementPage && <PavementApp />}
           {overviewPage && (
             <Overview query={overviewQuery} onQuery={setOverviewQuery} />
           )}
@@ -2234,7 +2231,7 @@ export default function App() {
           )}
           <main
             ref={mainRef}
-            className={`${overviewPage || trafficPage ? "is-hidden" : ""}${focusPane === "map" ? " focus-map" : ""}${focusPane === "chart" ? " focus-chart" : ""}`}
+            className={`${overviewPage || trafficPage || pavementPage ? "is-hidden" : ""}${focusPane === "map" ? " focus-map" : ""}${focusPane === "chart" ? " focus-chart" : ""}`}
             style={{ gridTemplateRows: chartPage ? rowsFor(chartH) : "1fr" }}
           >
             <section className={`map-pane${legendOpen ? " legend-open" : ""}`}>

@@ -480,6 +480,8 @@ export const PAVEMENT_FIELDS = {
   },
   pci: {
     field: "pci_range",
+    /** Numeric PCI used for the length-weighted road average. */
+    numericField: "pci_value",
     label: "PCI",
     colors: {
       "very poor": "#7f1d1d",
@@ -487,6 +489,20 @@ export const PAVEMENT_FIELDS = {
       fair: "#eab308",
       good: "#a3e635",
       excellent: "#16a34a",
+      "no data": "#94a3b8",
+    },
+  },
+  iri: {
+    field: "roughness_range",
+    /** Numeric IRI (m/km) used for the length-weighted road average. */
+    numericField: "roughness",
+    label: "IRI",
+    // Range labels vary; unlisted values are coloured by their IRI numbers.
+    colors: {
+      good: "#16a34a",
+      fair: "#eab308",
+      poor: "#ea580c",
+      "very poor": "#7f1d1d",
       "no data": "#94a3b8",
     },
   },
@@ -500,6 +516,36 @@ export const PAVEMENT_FIELDS = {
     },
   },
 };
+
+/** Pavement analysis chips (Overview and PMS), in display order. */
+export const OVERVIEW_PAVEMENT_FIELDS = ["pavement_type", "surface_type", "pci", "iri", "paved_band"];
+
+/**
+ * PCI classes. A road's PCI is the length-weighted average of its segments
+ * (sum of PCI × segment length / road length); the lower bounds depend on
+ * whether the road is mostly paved or unpaved.
+ */
+export const PCI_CLASSES = [
+  { id: "excellent", label: "Excellent", paved: 90, unpaved: 75, color: "#16a34a" },
+  { id: "good", label: "Good", paved: 80, unpaved: 50, color: "#a3e635" },
+  { id: "fair", label: "Fair", paved: 40, unpaved: 25, color: "#eab308" },
+  { id: "poor", label: "Poor", paved: 20, unpaved: 15, color: "#ea580c" },
+  { id: "very poor", label: "Very Poor", paved: 0, unpaved: 0, color: "#7f1d1d" },
+];
+
+/**
+ * IRI classes (m/km). Lower roughness is better, so each class has an upper
+ * bound: a road is in the first class whose bound its IRI does not exceed.
+ * A road's IRI is the length-weighted average of its segments, like PCI.
+ * NOTE: placeholder bounds — replace with the agreed RTDA ranges.
+ */
+export const IRI_CLASSES = [
+  { id: "excellent", label: "Excellent", paved: 2, unpaved: 4, color: "#16a34a" },
+  { id: "good", label: "Good", paved: 4, unpaved: 8, color: "#a3e635" },
+  { id: "fair", label: "Fair", paved: 6, unpaved: 12, color: "#eab308" },
+  { id: "poor", label: "Poor", paved: 10, unpaved: 16, color: "#ea580c" },
+  { id: "very poor", label: "Very Poor", paved: Infinity, unpaved: Infinity, color: "#7f1d1d" },
+];
 
 /** Share above this % counts as "Fully …" (paved band and other line events). */
 export const FULLY_BAND_PCT = 90;
