@@ -13,7 +13,10 @@ import {
   VALUE_COLORS,
 } from "../../../config";
 import { markerSymbol } from "../../mapping/icons";
-import { borderedLineSymbol } from "../../mapping/lineSymbols";
+import {
+  carriagewaySymbol,
+  carriagewayZoomFactor,
+} from "../../mapping/lineSymbols";
 
 const CARRIAGEWAY_ID = 3;
 import {
@@ -106,7 +109,7 @@ function lineWidthFor(def, key, baseWidth, widths = null) {
   return baseWidth;
 }
 
-function lineRenderer(def, valueField, colorMap = null) {
+function lineRenderer(def, valueField, colorMap = null, zoomFactor = 1) {
   // Thin enough that satellite / streets basemap stays visible under events.
   const width = def.route
     ? 1.8
@@ -126,7 +129,7 @@ function lineRenderer(def, valueField, colorMap = null) {
       type: "simple",
       symbol:
         def.id === CARRIAGEWAY_ID
-          ? borderedLineSymbol(cssToRgb(def.color), width)
+          ? carriagewaySymbol(null, cssToRgb(def.color), width, zoomFactor)
           : {
               type: "simple-line",
               color: cssToRgb(def.color),
@@ -184,10 +187,10 @@ function lineRenderer(def, valueField, colorMap = null) {
     const lineColor = keepBlack ? cssToRgb(color, 0.98) : mapLineColor(color);
     return {
       value: key,
-      // Carriageway lines get a dark border on both sides.
+      // Carriageway lines: soft fill with a same-hue casing on both sides.
       symbol:
         def.id === CARRIAGEWAY_ID
-          ? borderedLineSymbol(lineColor, lineWidth)
+          ? carriagewaySymbol(key, lineColor, lineWidth, zoomFactor)
           : {
               type: "simple-line",
               color: lineColor,
@@ -202,7 +205,7 @@ function lineRenderer(def, valueField, colorMap = null) {
     valueExpression,
     defaultSymbol:
       def.id === CARRIAGEWAY_ID
-        ? borderedLineSymbol(fallback.color, width)
+        ? carriagewaySymbol(null, fallback.color, width, zoomFactor)
         : fallback,
     uniqueValueInfos: infos,
   };
@@ -452,6 +455,10 @@ export default function OverviewMap({
   const host = useRef(null);
   const viewRef = useRef(null);
   const layersRef = useRef(new Map());
+  // Carriageway width follows the zoom; the builder re-creates the current
+  // carriageway renderer (plain or filtered) at a given width factor.
+  const carriageFactorRef = useRef(1);
+  const carriageRenderRef = useRef(null);
   const districtLayerRef = useRef(null);
   const highlightRef = useRef(null);
   const routeLabelsRef = useRef(null);
@@ -534,12 +541,21 @@ export default function OverviewMap({
               renderer:
                 def.kind === "point"
                   ? pointRenderer(def)
-                  : lineRenderer(def, spec?.value),
+                  : lineRenderer(
+                      def,
+                      spec?.value,
+                      null,
+                      def.id === CARRIAGEWAY_ID ? carriageFactorRef.current : 1,
+                    ),
               popupTemplate: popupFor(def),
               outFields: ["*"],
               listMode: "hide",
             });
             layersRef.current.set(def.id, layer);
+            if (def.id === CARRIAGEWAY_ID) {
+              carriageRenderRef.current = (factor) =>
+                lineRenderer(def, spec?.value, null, factor);
+            }
             return layer;
           });
         const districtLayer = new FeatureLayer({
@@ -620,6 +636,17 @@ export default function OverviewMap({
           return;
         }
         if (typeof view.resize === "function") view.resize();
+        const applyCarriageZoom = () => {
+          const factor = carriagewayZoomFactor(view.zoom);
+          if (Math.abs(factor - carriageFactorRef.current) < 0.02) return;
+          carriageFactorRef.current = factor;
+          const carriage = layersRef.current.get(CARRIAGEWAY_ID);
+          if (carriage && carriageRenderRef.current) {
+            carriage.renderer = carriageRenderRef.current(factor);
+          }
+        };
+        applyCarriageZoom();
+        view.watch("zoom", applyCarriageZoom);
         const zoomToHere = (longitude, latitude) => {
           if (dead || !viewRef.current) return;
           const target = {
@@ -1353,17 +1380,25 @@ export default function OverviewMap({
       if (carriage && carriageDef) {
         if (selectedColor) {
           const w = lineWidthFor(carriageDef, selectedKey, roadKey ? 4.4 : 3.8);
-          carriage.renderer = {
+          carriageRenderRef.current = (factor) => ({
             type: "simple",
-            symbol: borderedLineSymbol(mapLineColor(selectedColor), w),
-          };
+            symbol: carriagewaySymbol(
+              selectedKey,
+              mapLineColor(selectedColor),
+              w,
+              factor,
+            ),
+          });
         } else {
-          carriage.renderer = lineRenderer(
-            carriageDef,
-            { name: VALUE_COLORS[3]?.field || "lane_type" },
-            carriageColors,
-          );
+          carriageRenderRef.current = (factor) =>
+            lineRenderer(
+              carriageDef,
+              { name: VALUE_COLORS[3]?.field || "lane_type" },
+              carriageColors,
+              factor,
+            );
         }
+        carriage.renderer = carriageRenderRef.current(carriageFactorRef.current);
         try {
           carriage.refresh?.();
         } catch {
@@ -1390,14 +1425,31 @@ export default function OverviewMap({
     const drainage = layersRef.current.get(6);
     if (drainage) {
       const spec = DRAINAGE_FIELDS[drainageMode] || DRAINAGE_FIELDS.type;
-      const fieldName = spec.lhs?.[0] || "drainage_type_lhs";
+      // Colour by the side that was picked ("RHS · Unlined" → RHS column), so
+      // each segment keeps the same colour as its bar in the chart.
+      const pickedRhs = /^rhs\s*[·:.-]/i.test(String(typeValue || "").trim());
+      const aliases = (pickedRhs ? spec.rhs : spec.lhs) || [];
+      const layerFields = (drainage.fields || []).map((field) =>
+        String(field.name || "").toLowerCase(),
+      );
+      // Use the column the layer really has (names vary between services).
+      const fieldName =
+        aliases.find((name) => layerFields.includes(name.toLowerCase())) ||
+        aliases[0] ||
+        "drainage_type_lhs";
+      // Chart keys carry the side ("lhs · no drain"); the column holds the
+      // bare value, so map the bare value to the chart colour.
+      const sideless = {};
+      if (focusId === 6) {
+        Object.entries(chartColors || {}).forEach(([name, color]) => {
+          const bare = name.replace(/^(lhs|rhs)\s*[·:.-]\s*/i, "").trim();
+          if (bare && !sideless[bare]) sideless[bare] = color;
+        });
+      }
       drainage.renderer = lineRenderer(
         LRS_LAYER_DEFS.find((item) => item.id === 6),
         { name: fieldName },
-        {
-          ...(spec.colors || {}),
-          ...(focusId === 6 ? chartColors || {} : {}),
-        },
+        { ...(spec.colors || {}), ...sideless },
       );
     }
   }, [
