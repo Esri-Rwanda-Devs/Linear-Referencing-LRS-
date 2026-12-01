@@ -319,10 +319,6 @@ export function NetworkMap() {
             </small>
           </div>
         </div>
-        <div className="card kpi">
-          <div className="label">Data year</div>
-          <div className="value">{year || "—"}</div>
-        </div>
       </section>
 
       <div className="map-grid">
@@ -500,16 +496,18 @@ export function NetworkMap() {
           )}
           <div className="traffic-legend">
             {colourBy === "vc" ? (
-              (["free", "near", "congested", "over"] as VcBand[]).map(
-                (b) => {
-                  return (
-                    <div className="traffic-legend-item" key={b}>
-                      <assetIcons.Layout size={14} color={BAND_COLOURS[b]} style={{ height: "14px", width: "14px" }} />
-                      <p style={{ fontSize: "12px" }}>{BAND_LABELS[b]}</p>
-                    </div>
-                  );
-                })
-               
+              (["free", "near", "congested", "over"] as VcBand[]).map((b) => {
+                return (
+                  <div className="traffic-legend-item" key={b}>
+                    <assetIcons.Layout
+                      size={14}
+                      color={BAND_COLOURS[b]}
+                      style={{ height: "14px", width: "14px" }}
+                    />
+                    <p style={{ fontSize: "12px" }}>{BAND_LABELS[b]}</p>
+                  </div>
+                );
+              })
             ) : (
               <span>
                 0
