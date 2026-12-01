@@ -358,18 +358,25 @@ export const VALUE_COLORS = {
   },
   3: {
     field: "lane_type",
-    // Match overview sketch: 4 = thick terracotta, 2 = medium tan, I = thin cream.
+    // Road-map style: 4 = salmon, 2 = tan, I = pale yellow. Soft fills with a
+    // darker casing of the same hue; widths step down 4 → 2 → I.
     colors: {
-      "four lane divided": "#D97757",
-      "four lane divided carriageway": "#D97757",
-      "two lane": "#E6C29A",
-      "intermediate lane": "#F0E6A8",
+      "four lane divided": "#E8A48E",
+      "four lane divided carriageway": "#E8A48E",
+      "two lane": "#F2D29B",
+      "intermediate lane": "#F4F5B8",
+    },
+    borders: {
+      "four lane divided": "#C0583A",
+      "four lane divided carriageway": "#C0583A",
+      "two lane": "#A87A1E",
+      "intermediate lane": "#8A9420",
     },
     widths: {
-      "four lane divided": 10,
-      "four lane divided carriageway": 10,
-      "two lane": 5.5,
-      "intermediate lane": 2.4,
+      "four lane divided": 7,
+      "four lane divided carriageway": 7,
+      "two lane": 4.6,
+      "intermediate lane": 3,
     },
   },
   10: {
@@ -518,7 +525,13 @@ export const PAVEMENT_FIELDS = {
 };
 
 /** Pavement analysis chips (Overview and PMS), in display order. */
-export const OVERVIEW_PAVEMENT_FIELDS = ["pavement_type", "surface_type", "pci", "iri", "paved_band"];
+export const OVERVIEW_PAVEMENT_FIELDS = [
+  "pavement_type",
+  "surface_type",
+  "pci",
+  "iri",
+  "paved_band",
+];
 
 /**
  * PCI classes. A road's PCI is the length-weighted average of its segments
@@ -526,11 +539,23 @@ export const OVERVIEW_PAVEMENT_FIELDS = ["pavement_type", "surface_type", "pci",
  * whether the road is mostly paved or unpaved.
  */
 export const PCI_CLASSES = [
-  { id: "excellent", label: "Excellent", paved: 90, unpaved: 75, color: "#16a34a" },
+  {
+    id: "excellent",
+    label: "Excellent",
+    paved: 90,
+    unpaved: 75,
+    color: "#16a34a",
+  },
   { id: "good", label: "Good", paved: 80, unpaved: 50, color: "#a3e635" },
   { id: "fair", label: "Fair", paved: 40, unpaved: 25, color: "#eab308" },
   { id: "poor", label: "Poor", paved: 20, unpaved: 15, color: "#ea580c" },
-  { id: "very poor", label: "Very Poor", paved: 0, unpaved: 0, color: "#7f1d1d" },
+  {
+    id: "very poor",
+    label: "Very Poor",
+    paved: 0,
+    unpaved: 0,
+    color: "#7f1d1d",
+  },
 ];
 
 /**
@@ -540,11 +565,23 @@ export const PCI_CLASSES = [
  * NOTE: placeholder bounds — replace with the agreed RTDA ranges.
  */
 export const IRI_CLASSES = [
-  { id: "excellent", label: "Excellent", paved: 2, unpaved: 4, color: "#16a34a" },
+  {
+    id: "excellent",
+    label: "Excellent",
+    paved: 2,
+    unpaved: 4,
+    color: "#16a34a",
+  },
   { id: "good", label: "Good", paved: 4, unpaved: 8, color: "#a3e635" },
   { id: "fair", label: "Fair", paved: 6, unpaved: 12, color: "#eab308" },
   { id: "poor", label: "Poor", paved: 10, unpaved: 16, color: "#ea580c" },
-  { id: "very poor", label: "Very Poor", paved: Infinity, unpaved: Infinity, color: "#7f1d1d" },
+  {
+    id: "very poor",
+    label: "Very Poor",
+    paved: Infinity,
+    unpaved: Infinity,
+    color: "#7f1d1d",
+  },
 ];
 
 /** Share above this % counts as "Fully …" (paved band and other line events). */

@@ -5,7 +5,7 @@ import { flattenPaths, haversineKm, locateOnRoute, pointAtMeasure, sliceVertices
 import { ACCIDENT_LAYER, accidentInLastMonth, accidentTime, featuresForRoute, hotspotSpans, inHotspot, lineTone, loadLayerInExtent, loadRoadsInExtent, prepareRoads, routeHotspots, routeKey, segmentAccidents, signInToLrs } from "../services/lrsService";
 import { PMS_COLORS } from "../../pavement/pms";
 import { markerSymbol } from "../icons";
-import { borderedLineSymbol } from "../lineSymbols";
+import { carriagewaySymbol } from "../lineSymbols";
 
 const MODULES = [
   "esri/Map",
@@ -388,16 +388,16 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         const rule = VALUE_COLORS[def.id];
         if (!rule || def.kind !== "line") return { type: "simple", symbol: symbolFor(def) };
         const width = Math.max(def.width || 3, 5);
-        // Carriageway lines get a dark border on both sides.
-        const line = (color) => (def.id === 3
-          ? borderedLineSymbol(color, width)
+        // Carriageway lines: soft fill, same-hue casing, width by lane type.
+        const line = (color, key) => (def.id === 3
+          ? carriagewaySymbol(key, color, key ? undefined : width)
           : { type: "simple-line", color, width, cap: "round", join: "round" });
         return {
           type: "unique-value",
           field: "tone",
           defaultSymbol: line(def.color),
           uniqueValueInfos: [
-            ...Object.entries(rule.colors).map(([value, color]) => ({ value: String(value), symbol: line(color) })),
+            ...Object.entries(rule.colors).map(([value, color]) => ({ value: String(value), symbol: line(color, value) })),
             ...(def.id === PAVEMENT_LAYER_ID ? PAVED_TYPE_SHADES.map((shade) => ({ value: shade.key, symbol: line(shade.color) })) : []),
           ],
         };
@@ -410,7 +410,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
             ? { type: "simple-marker", style: "x", color: def.color, size: 8, outline: { color: def.color, width: 1.6 } }
             : { type: "simple-marker", style: def.shape || "circle", color: def.color, size: 8, outline: { color: [255, 255, 255, 0.9], width: 0.8 } };
         }
-        if (def.id === 3) return borderedLineSymbol(def.color, def.width || 2.5);
+        if (def.id === 3) return carriagewaySymbol(null, def.color, def.width || 2.5);
         return { type: "simple-line", color: def.color, width: def.width || 2.5, cap: "round", join: "round" };
       };
       const nativeLine = (geometry) => {
@@ -927,6 +927,24 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
       });
       let measurePoints = [];
       let paintMeasure = () => {};
+      /** First parcel among hit-test results: its reserve-table key and shape. */
+      const parcelHitOf = (results, cadastre) => {
+        for (const result of results || []) {
+          const attr = result.graphic?.attributes || {};
+          let key = "";
+          if (attr.parcelKey) key = attr.parcelKey;
+          else if (typeof attr.focusParcel === "string") key = attr.focusParcel;
+          else if (cadastre && result.graphic?.layer === cadastre && (attr.OBJECTID || attr.upi))
+            key = `${attr.district || "parcel"}-${attr.OBJECTID || attr.upi}`;
+          if (key) return { key, geometry: result.graphic.geometry };
+        }
+        return null;
+      };
+      /** A parcel clicked on the map: outline it and select its table row. */
+      const pickParcel = (hit) => {
+        if (hit.geometry?.type === "polygon") markPlanParcel(hit.geometry, hit.key);
+        parcelPickRef.current?.(hit.key);
+      };
       view.on("click", (event) => {
         if (planMeasureRef.current) {
           event.stopPropagation();
@@ -955,10 +973,30 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
             planClickRef.current?.(longitude, latitude);
             return;
           }
-          if ((planVertexModeRef.current || "move") === "move") {
+          const insertVertex = () => {
+            if ((planVertexModeRef.current || "move") !== "move") return;
             const next = insertOnPath(planVerticesRef.current, [longitude, latitude]);
             if (next) planCommitRef.current?.(next);
+          };
+          // While a scenario is open for editing, a click on a parcel (not on the
+          // alignment line itself) selects that parcel in the table below.
+          const planGraphics = map.findLayerById("lrs-plan");
+          const cadastre = map.findLayerById("lrs-parcels");
+          const parcelLayers = [planGraphics, cadastre].filter((layer) => layer?.visible && layer.graphics.length);
+          if (!parcelPickRef.current || !parcelLayers.length) {
+            insertVertex();
+            return;
           }
+          view.hitTest(event, { include: parcelLayers }).then((response) => {
+            const onLine = response.results.some((result) => {
+              const graphic = result.graphic;
+              return graphic?.layer === planGraphics &&
+                (graphic.geometry?.type === "polyline" || graphic.attributes?.planVertex != null);
+            });
+            const hit = onLine ? null : parcelHitOf(response.results, cadastre);
+            if (hit) pickParcel(hit);
+            else insertVertex();
+          }).catch(insertVertex);
           return;
         }
         // Allow a new map pick to replace a route that is still loading.
@@ -1071,17 +1109,8 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
           return;
         }
         view.hitTest(event, { include: parcelLayers }).then((response) => {
-          const key = response.results
-            .map((result) => {
-              const attr = result.graphic?.attributes || {};
-              if (attr.parcelKey) return attr.parcelKey;
-              if (typeof attr.focusParcel === "string") return attr.focusParcel;
-              if (result.graphic?.layer === cadastre && (attr.OBJECTID || attr.upi))
-                return `${attr.district || "parcel"}-${attr.OBJECTID || attr.upi}`;
-              return "";
-            })
-            .find(Boolean);
-          if (key) parcelPickRef.current?.(key);
+          const hit = parcelHitOf(response.results, cadastre);
+          if (hit) pickParcel(hit);
           else clickRoad();
         }).catch(() => clickRoad());
       });
@@ -1283,17 +1312,28 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
         content: parcelContent,
       };
       const parcelIds = new globalThis.Map();
-      /** Cadastral queries require a portal session; token is sent in the POST body. */
+      /**
+       * Cadastral services are hosted on ArcGIS Online, not the LRS portal, so the
+       * portal token is not valid there: sending it makes even public parcel
+       * services fail with "Invalid token". Query without a token first and only
+       * retry with the portal token when the service says a token is required.
+       * (refreshParcels still requires the user to be signed in first.)
+       */
       const parcelPost = async (url, params, timeoutMs = 15000) => {
+        const send = async (token) => {
+          const body = new URLSearchParams({ f: "json", ...params, ...(token ? { token } : {}) });
+          const response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body,
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          return response.json();
+        };
+        const data = await send("");
+        if (data?.error?.code !== 499) return data;
         const { token } = await signInToLrs();
-        const body = new URLSearchParams({ f: "json", token, ...params });
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body,
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        return response.json();
+        return token ? send(token) : data;
       };
       const parcelLayerId = async (name) => {
         if (parcelIds.has(name)) {
@@ -2255,21 +2295,25 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
       view.watch("stationary", (isStationary) => {
         if (isStationary) refreshParcels();
       });
-      const focusPlanParcel = (parcel) => {
-        const ring = parcel?.ring;
-        if (!ring?.length) return;
-        const closed = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring : [...ring, ring[0]];
-        const polygon = new Polygon({ rings: [closed], spatialReference: { wkid: 4326 } });
+      /** Yellow outline on the active parcel (replaces the previous one). */
+      function markPlanParcel(polygon, key) {
         const stale = planLayer.graphics.filter((graphic) => graphic.attributes?.focusParcel).toArray();
         if (stale.length) planLayer.removeMany(stale);
         planLayer.add(new Graphic({
           geometry: polygon,
-          attributes: { focusParcel: parcel.key || true },
+          attributes: { focusParcel: key || true },
           symbol: new SimpleFillSymbol({
             color: [250, 204, 21, 0.28],
             outline: { color: [202, 138, 4, 1], width: 3 },
           }),
         }));
+      }
+      const focusPlanParcel = (parcel) => {
+        const ring = parcel?.ring;
+        if (!ring?.length) return;
+        const closed = ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring : [...ring, ring[0]];
+        const polygon = new Polygon({ rings: [closed], spatialReference: { wkid: 4326 } });
+        markPlanParcel(polygon, parcel.key);
         view.goTo(polygon.extent.expand(2.2), { duration: 600 }).catch(() => {});
       };
       const clearPlan = () => {

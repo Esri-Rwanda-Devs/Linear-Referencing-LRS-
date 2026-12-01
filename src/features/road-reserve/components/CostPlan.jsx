@@ -17,8 +17,8 @@ const SECTIONS = [
   ["budget", "Project planning"],
   ["register", "Property register"],
   // ["proclamation", "Proclamation tracking"],
-  ["monitoring", "Monitoring and reports"],
   ["compare", "Compare alignments"],
+  ["monitoring", "Monitoring and reports"],
   ["rates", "Rates and rules"],
 ];
 const WIDTHS = [20, 30, 40, 60];
@@ -1992,7 +1992,7 @@ export default function CostPlan({
                         <th></th>
                       </tr>
                     </thead>
-        <tbody>
+                    <tbody>
                       {!ready && (
                         <tr>
                           <td colSpan={9}>
@@ -2065,8 +2065,8 @@ export default function CostPlan({
                           </tr>
                         );
                       })}
-        </tbody>
-      </table>
+                    </tbody>
+                  </table>
                   <Pager
                     page={parcelAt}
                     pages={parcelPages}
@@ -2102,7 +2102,7 @@ export default function CostPlan({
                             <th>Price of affected</th>
                           </tr>
                         </thead>
-        <tbody>
+                        <tbody>
                           {buildingRows.map((building) => {
                             const host = focusedParcel;
                             const rate =
@@ -2145,8 +2145,8 @@ export default function CostPlan({
                               </tr>
                             );
                           })}
-        </tbody>
-      </table>
+                        </tbody>
+                      </table>
                       <Pager
                         page={buildingAt}
                         pages={buildingPages}
@@ -2268,8 +2268,8 @@ export default function CostPlan({
                   </div>
                 </div>
                 <table className="rr-table">
-        <thead>
-          <tr>
+                  <thead>
+                    <tr>
                       <th>Parcel ID</th>
                       <th>Owner</th>
                       <th>Village</th>
@@ -2281,9 +2281,9 @@ export default function CostPlan({
                       <th>Date paid</th>
                       <th>Date moved</th>
                       <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
+                    </tr>
+                  </thead>
+                  <tbody>
                     {registerSlice.map((parcel) => {
                       const buildingCost = (source?.buildings || [])
                         .filter((building) =>
@@ -2345,7 +2345,7 @@ export default function CostPlan({
                                 : ""}
                             </span>
                           </td>
-            </tr>
+                        </tr>
                       );
                     })}
                     {registerRows.length === 0 && (
@@ -2357,8 +2357,8 @@ export default function CostPlan({
                         </td>
                       </tr>
                     )}
-        </tbody>
-      </table>
+                  </tbody>
+                </table>
                 <div className="rr-register-foot">
                   <span>
                     Showing{" "}
@@ -2601,15 +2601,15 @@ export default function CostPlan({
               <div className="rr-card">
                 <h3>Roads and legal status</h3>
                 <table className="rr-table">
-        <thead>
+                  <thead>
                     <tr>
                       <th>Road ID</th>
                       <th>Reserve width</th>
                       <th>Legal status</th>
                       <th>Parcels</th>
                     </tr>
-        </thead>
-        <tbody>
+                  </thead>
+                  <tbody>
                     {options.map((option) => (
                       <tr
                         key={option.id}
@@ -2633,8 +2633,8 @@ export default function CostPlan({
                           </span>
                         </td>
                         <td>{option.report?.parcels?.length || 0}</td>
-            </tr>
-          ))}
+                      </tr>
+                    ))}
                     {options.length === 0 && (
                       <tr>
                         <td colSpan={4}>
@@ -2642,8 +2642,8 @@ export default function CostPlan({
                         </td>
                       </tr>
                     )}
-        </tbody>
-      </table>
+                  </tbody>
+                </table>
               </div>
               <aside className="rr-card rr-detail">
                 <h3>
@@ -2832,15 +2832,15 @@ export default function CostPlan({
             <div className="rr-card">
               <h3>Report A: owners paid but not moved</h3>
               <table className="rr-table">
-        <thead>
+                <thead>
                   <tr>
                     <th>Parcel</th>
                     <th>Location</th>
                     <th>Building</th>
                     <th>Status</th>
                   </tr>
-        </thead>
-        <tbody>
+                </thead>
+                <tbody>
                   {sourceParcels
                     .filter(
                       (parcel) =>
@@ -2860,8 +2860,8 @@ export default function CostPlan({
                             Paid, not moved
                           </span>
                         </td>
-            </tr>
-          ))}
+                      </tr>
+                    ))}
                   {sourceParcels.every(
                     (parcel) => parcelStatus[parcel.key] !== "Paid, not moved",
                   ) && (
@@ -2872,8 +2872,8 @@ export default function CostPlan({
                       </td>
                     </tr>
                   )}
-        </tbody>
-      </table>
+                </tbody>
+              </table>
             </div>
             <div className="rr-card">
               <h3>Report B: structures inside the reserve</h3>
@@ -2894,7 +2894,7 @@ export default function CostPlan({
                       building,
                       sourceParcels || [],
                     );
-  return (
+                    return (
                       <tr key={building.key}>
                         <td>{host ? parcelCode(host) : "—"}</td>
                         <td>{building.name || building.use || "Building"}</td>
@@ -2956,11 +2956,11 @@ export default function CostPlan({
                   ? `${(projects || []).find((project) => project.id === projectId)?.name || "Project"} · ${options.length} of 3 scenarios`
                   : "Compare alignments"}
               </h2>
-        </div>
+            </div>
             <div className="rr-actions">
               <button type="button" onClick={() => onSection("budget")}>
                 Add saved scenario
-          </button>
+              </button>
               <button
                 type="button"
                 disabled={!options.length}
@@ -3048,7 +3048,7 @@ export default function CostPlan({
                 </article>
               ))}
             </div>
-        {options.length > 0 && (
+            {options.length > 0 && (
               <div className="rr-card">
                 <h3>Side-by-side comparison</h3>
                 <p className="rr-hint">
@@ -3064,7 +3064,7 @@ export default function CostPlan({
                           {letterOf(index)} · {option.label}
                         </th>
                       ))}
-                  </tr>
+                    </tr>
                   </thead>
                   <tbody>
                     {COMPARE_ROWS.map(([key, label, digits]) => {
@@ -3094,8 +3094,8 @@ export default function CostPlan({
                         </tr>
                       );
                     })}
-              </tbody>
-            </table>
+                  </tbody>
+                </table>
               </div>
             )}
             {options.length > 0 && (
@@ -3186,16 +3186,16 @@ export default function CostPlan({
               </div>
             )}
           </section>
-          </>
-        )}
+        </>
+      )}
 
       {section === "rates" && (
         <>
           <div className="rr-title">
-              <div>
+            <div>
               <p>Road Reserve / Rates and rules</p>
               <h2>Rates, widths and workflow rules</h2>
-              </div>
+            </div>
           </div>
           <section className="rr-page">
             <p className="rr-hint">
@@ -3388,7 +3388,7 @@ export default function CostPlan({
                   Save scenario
                 </button>
               )}
-              </div>
+            </div>
           </div>
         </div>
       )}
