@@ -1,13 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EditorPopup, EditorSidebar } from "../features/editing/components/Editor";
+import { FiMoon, FiSun } from "react-icons/fi";
+import {
+  EditorPopup,
+  EditorSidebar,
+} from "../features/editing/components/Editor";
 import Planner from "../features/analysis/components/Planner";
 import SegmentAnalysis from "../features/analysis/components/SegmentAnalysis";
 import RoutePicker from "../features/analysis/components/RoutePicker";
 import RouteCompare from "../features/analysis/components/RouteCompare";
-import StripChart, { ChartSymbol } from "../features/analysis/components/StripChart";
-import { BUILDING_RATE_RWF, COMPENSATION_PERCENT, groupLabel, LRS_LAYER_DEFS, PARCEL_RATE_RWF, REQUESTED_ITEM, WINDOW_KM } from "../config";
-import { exportComparison, exportRouteAssets, exportSegmentAssets } from "../utils/excel";
+import StripChart, {
+  ChartSymbol,
+} from "../features/analysis/components/StripChart";
+import {
+  BUILDING_RATE_RWF,
+  COMPENSATION_PERCENT,
+  GROUPS,
+  groupLabel,
+  LRS_LAYER_DEFS,
+  PARCEL_RATE_RWF,
+  REQUESTED_ITEM,
+  WINDOW_KM,
+} from "../config";
+import {
+  exportComparison,
+  exportRouteAssets,
+  exportSegmentAssets,
+} from "../utils/excel";
 import {
   failedLayerTitles,
   featuresAtMeasure,
@@ -17,19 +36,39 @@ import {
   loadRouteCatalog,
   nearestRoads,
   routeKey,
+  userCanEdit,
+  watchStoredUser,
 } from "../features/mapping/services/lrsService";
-import { locateOnRoute, pointAtMeasure, sliceVertices } from "../features/analysis/utils/geometry";
-import { chartSnapshots, printMapReport, printRouteReport } from "../features/analysis/services/printReport";
+import {
+  locateOnRoute,
+  pointAtMeasure,
+  sliceVertices,
+} from "../features/analysis/utils/geometry";
+import {
+  chartSnapshots,
+  printMapReport,
+  printRouteReport,
+} from "../features/analysis/services/printReport";
 import { useRoadMap } from "../features/mapping/hooks/useRoadMap";
 import Sidebar from "../components/layout/Sidebar";
 import ProfileMenu from "../components/layout/ProfileMenu";
 import LoginGate from "../components/layout/LoginGate";
 import CostPlan from "../features/road-reserve/components/CostPlan";
-import PavementPanel from "../features/pavement/components/PavementPanel";
-import { appendVertex, applyRates } from "../features/cost/utils/corridor";
+import PavementApp from "../features/pavement/PavementApp";
+import Overview from "../features/overview/components/Overview";
+import TrafficApp from "../features/traffic/TrafficApp";
+import {
+  alignOverRoad,
+  appendVertex,
+  applyRates,
+  attachStartOnRoad,
+  lineLengthM,
+} from "../features/cost/utils/corridor";
+import { assetIcons } from "../assets";
 
 const STORE = "rwanda-lrs-projects";
 const CHART_STORE = "rwanda-lrs-chart-height";
+const THEME_STORE = "rwanda-lrs-theme";
 const CHART_DEFAULT = 340;
 const CHART_MIN = 40;
 const MAP_MIN = 120;
@@ -38,7 +77,12 @@ const noop = () => {};
 const EVENT_END_SNAP_KM = 0.05;
 
 /** If the click is near an existing line event end, use that measure so the new line can start where the other stops. */
-function snapMeasureToEventEnds(events, layerId, measure, toleranceKm = EVENT_END_SNAP_KM) {
+function snapMeasureToEventEnds(
+  events,
+  layerId,
+  measure,
+  toleranceKm = EVENT_END_SNAP_KM,
+) {
   let best = measure;
   let bestDist = toleranceKm;
   let snapped = false;
@@ -65,9 +109,88 @@ function readProjects() {
   }
 }
 
+function readReserveProjects() {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem("rwanda-lrs-cost-projects") || "null",
+    );
+    if (Array.isArray(saved?.projects)) return saved.projects;
+  } catch {
+    /* Fall through to the older scenario list. */
+  }
+  try {
+    const options = JSON.parse(
+      localStorage.getItem("rwanda-lrs-cost-options") || "[]",
+    );
+    if (!Array.isArray(options) || !options.length) return [];
+    return [
+      {
+        id: "project-saved",
+        name: "Saved alignments",
+        note: localStorage.getItem("rwanda-lrs-cost-note") || "",
+        scenarios: options.slice(0, 3),
+      },
+    ];
+  } catch {
+    return [];
+  }
+}
+
+function ExpandIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        d="M3 6.2V3h3.2M13 6.2V3h-3.2M3 9.8V13h3.2M13 9.8V13h-3.2"
+      />
+    </svg>
+  );
+}
+
+function CollapseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        d="M6.2 3v3.2H3M9.8 3v3.2H13M6.2 13V9.8H3M9.8 13V9.8H13"
+      />
+    </svg>
+  );
+}
+
+function PaneControls({ enlarged, onToggle }) {
+  const label = enlarged ? "Minimize" : "Expand";
+  return (
+    <button
+      type="button"
+      className="pane-size"
+      aria-pressed={enlarged}
+      aria-label={label}
+      onClick={onToggle}
+    >
+      {enlarged ? <CollapseIcon /> : <ExpandIcon />}
+      <span className="pane-tip">{label}</span>
+    </button>
+  );
+}
+
 export default function App() {
   const [catalog, setCatalog] = useState([]);
-  const [routeId, setRouteId] = useState("");
+  const [routeIdByTab, setRouteIdByTab] = useState({
+    analyse: "",
+    edit: "",
+    cost: "",
+    pavement: "",
+    overview: "",
+    traffic: "",
+    unsealed: "",
+  });
   const [routeTicket, setRouteTicket] = useState(0);
   const [routeLoading, setRouteLoading] = useState(false);
   const routeLoadingRef = useRef(false);
@@ -96,7 +219,12 @@ export default function App() {
   const pendingPoint = useRef(null);
   const [panelHost] = useState(() => document.createElement("div"));
   const [panelTab, setPanelTab] = useState("nearest");
-  const [viewMode, setViewMode] = useState("analyse");
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [viewMode, setViewMode] = useState("overview");
+  const [overviewQuery, setOverviewQuery] = useState("");
+  const [theme, setTheme] = useState(() =>
+    document.documentElement.dataset.theme === "light" ? "light" : "dark",
+  );
   const [placingId, setPlacingId] = useState(null);
   const [lineAnchor, setLineAnchor] = useState(null);
   const [placeMarks, setPlaceMarks] = useState(null);
@@ -106,11 +234,14 @@ export default function App() {
   const editingPage = viewMode === "edit";
   const costPage = viewMode === "cost";
   const pavementPage = viewMode === "pavement";
+  const overviewPage = viewMode === "overview";
+  const trafficPage = viewMode === "traffic";
   const [legendOpen, setLegendOpen] = useState(true);
   const mainRef = useRef(null);
   const [chartH, setChartH] = useState(
     () => Number(localStorage.getItem(CHART_STORE)) || CHART_DEFAULT,
   );
+  const [focusPane, setFocusPane] = useState("split");
   useEffect(() => {
     localStorage.setItem(CHART_STORE, String(Math.round(chartH)));
   }, [chartH]);
@@ -118,8 +249,13 @@ export default function App() {
     const total = mainRef.current?.clientHeight || window.innerHeight;
     return Math.round(Math.max(CHART_MIN, Math.min(total - MAP_MIN, height)));
   }, []);
-  const rowsFor = (height) => `minmax(${MAP_MIN}px, 1fr) 10px ${height}px`;
+  const rowsFor = (height) => {
+    if (focusPane === "map") return "1fr 8px 0px";
+    if (focusPane === "chart") return "0px 8px 1fr";
+    return `minmax(${MAP_MIN}px, 1fr) 10px ${height}px`;
+  };
   const startResize = (event) => {
+    if (focusPane !== "split") return;
     event.preventDefault();
     const startY = event.clientY;
     const startH = chartH;
@@ -177,7 +313,6 @@ export default function App() {
   const [compareWindow, setCompareWindow] = useState([0, WINDOW_KM]);
   const [compareCursor, setCompareCursor] = useState(null);
   const [compareEvent, setCompareEvent] = useState(null);
-  const compareShown = compare && compare.route.id !== routeId ? compare : null;
   const [linkCompare, setLinkCompare] = useState(true);
   const [segment, setSegment] = useState(null);
   const [selectingSegment, setSelectingSegment] = useState(false);
@@ -185,27 +320,227 @@ export default function App() {
   const [printing, setPrinting] = useState(false);
   const segmentStartRef = useRef(null);
   segmentStartRef.current = segmentStart;
-  const [parcelsOn, setParcelsOn] = useState(true);
   const [planDraw, setPlanDraw] = useState(false);
+  const [planMeasure, setPlanMeasure] = useState(false);
   const [planEdit, setPlanEdit] = useState(false);
+  const [planVertexMode, setPlanVertexMode] = useState(null);
   const [planVertices, setPlanVertices] = useState([]);
   const [planWidth, setPlanWidth] = useState(20);
   const [landRate, setLandRate] = useState(PARCEL_RATE_RWF);
   const [buildingRate, setBuildingRate] = useState(BUILDING_RATE_RWF);
   const [compensationPct, setCompensationPct] = useState(COMPENSATION_PERCENT);
+  const [contingencyPct, setContingencyPct] = useState(10);
+  const [reserveSection, setReserveSection] = useState("budget");
+  /** Parcel clicked on the map; the nonce re-highlights the same parcel on a second click. */
+  const [pickedParcel, setPickedParcel] = useState({ key: "", nonce: 0 });
+  const [planSnap, setPlanSnap] = useState(false);
+  const defaultHiddenLayers = () =>
+    LRS_LAYER_DEFS.filter((layer) => !layer.route && !layer.visible).map(
+      (layer) => layer.id,
+    );
+  const mapTabKey =
+    viewMode === "edit"
+      ? "edit"
+      : viewMode === "cost"
+        ? "cost"
+        : viewMode === "pavement"
+          ? "pavement"
+          : viewMode === "overview"
+            ? "overview"
+            : viewMode === "traffic"
+              ? "traffic"
+              : viewMode === "unsealed"
+                ? "unsealed"
+                : "analyse";
+  const routeId = routeIdByTab[mapTabKey] || "";
+  const setRouteId = useCallback(
+    (next) => {
+      setRouteIdByTab((current) => {
+        const previous = current[mapTabKey] || "";
+        const value = typeof next === "function" ? next(previous) : next;
+        const id = value == null ? "" : String(value);
+        if (id === previous) return current;
+        return { ...current, [mapTabKey]: id };
+      });
+    },
+    [mapTabKey],
+  );
+  const compareShown = compare && compare.route.id !== routeId ? compare : null;
+  const [mapLayersByTab, setMapLayersByTab] = useState(() => {
+    const hidden = defaultHiddenLayers();
+    const base = { hidden: [...hidden], aerial: true };
+    return {
+      analyse: { ...base, hidden: [...hidden] },
+      edit: { ...base, hidden: [...hidden] },
+      cost: {
+        hidden: [...hidden],
+        aerial: true,
+        parcels: true,
+        rivers: true,
+        buildings: true,
+      },
+      pavement: { ...base, hidden: [...hidden] },
+      overview: { ...base, hidden: [...hidden] },
+      traffic: { ...base, hidden: [...hidden] },
+      unsealed: { ...base, hidden: [...hidden] },
+    };
+  });
+  const tabMap = mapLayersByTab[mapTabKey] || mapLayersByTab.analyse;
+  const hiddenLayerIds = tabMap.hidden || [];
+  const aerialOn = tabMap.aerial !== false;
+  const parcelsOn = tabMap.parcels !== false;
+  const riversOn = tabMap.rivers !== false;
+  const buildingsOn = tabMap.buildings !== false;
+  const patchTabMap = (patch) => {
+    setMapLayersByTab((current) => {
+      const previous = current[mapTabKey] || current.analyse;
+      const nextPatch = typeof patch === "function" ? patch(previous) : patch;
+      return {
+        ...current,
+        [mapTabKey]: { ...previous, ...nextPatch },
+      };
+    });
+  };
+  const setHiddenLayerIds = (updater) => {
+    patchTabMap((previous) => ({
+      hidden:
+        typeof updater === "function"
+          ? updater(previous.hidden || [])
+          : updater,
+    }));
+  };
+  const setParcelsOn = (updater) => {
+    patchTabMap((previous) => ({
+      parcels:
+        typeof updater === "function"
+          ? updater(Boolean(previous.parcels !== false))
+          : updater,
+    }));
+  };
+  const setRiversOn = (updater) => {
+    patchTabMap((previous) => ({
+      rivers:
+        typeof updater === "function"
+          ? updater(Boolean(previous.rivers !== false))
+          : updater,
+    }));
+  };
+  const setBuildingsOn = (updater) => {
+    patchTabMap((previous) => ({
+      buildings:
+        typeof updater === "function"
+          ? updater(Boolean(previous.buildings !== false))
+          : updater,
+    }));
+  };
+  const setAerialOn = (updater) => {
+    patchTabMap((previous) => ({
+      aerial:
+        typeof updater === "function"
+          ? updater(Boolean(previous.aerial !== false))
+          : updater,
+    }));
+  };
+  const [parcelStatus, setParcelStatus] = useState(() => {
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("rwanda-lrs-parcel-status") || "{}",
+      );
+      return saved && typeof saved === "object" ? saved : {};
+    } catch {
+      return {};
+    }
+  });
+  const [parcelProofs, setParcelProofs] = useState(() => {
+    // Never hydrate proof file bytes from disk — only in-memory this session.
+    try {
+      localStorage.removeItem("rwanda-lrs-parcel-proofs");
+    } catch {
+      /* ignore */
+    }
+    return {};
+  });
+  const [canEditLrs, setCanEditLrs] = useState(() => userCanEdit());
+  const [reserveProjects, setReserveProjects] = useState(readReserveProjects);
+  const [reserveProjectId, setReserveProjectId] = useState(
+    () => readReserveProjects()[0]?.id || "",
+  );
+  const reserveProject =
+    reserveProjects.find((project) => project.id === reserveProjectId) || null;
+  const planOptions = reserveProject?.scenarios || [];
+  const planNote = reserveProject?.note || "";
   const [planBusy, setPlanBusy] = useState(false);
   const [planReport, setPlanReport] = useState(null);
   const [planOpen, setPlanOpen] = useState(false);
-  const [planOptions, setPlanOptions] = useState([]);
   const [planActive, setPlanActive] = useState(null);
+  const [planShowAll, setPlanShowAll] = useState(false);
+  const [planSaveTick, setPlanSaveTick] = useState(0);
   const planVerticesRef = useRef([]);
   const planWidthRef = useRef(20);
-  const planRatesRef = useRef({ land: PARCEL_RATE_RWF, building: BUILDING_RATE_RWF, compensation: COMPENSATION_PERCENT });
+  const planActiveRef = useRef(null);
+  planActiveRef.current = planActive;
+  const planRatesRef = useRef({
+    land: PARCEL_RATE_RWF,
+    building: BUILDING_RATE_RWF,
+    compensation: COMPENSATION_PERCENT,
+    contingency: 10,
+  });
+  const planSnapRef = useRef(false);
+  planSnapRef.current = planSnap;
   planVerticesRef.current = planVertices;
   planWidthRef.current = planWidth;
-  planRatesRef.current = { land: landRate, building: buildingRate, compensation: compensationPct };
-  const [hiddenLayerIds, setHiddenLayerIds] = useState(() =>
-    LRS_LAYER_DEFS.filter((layer) => !layer.route && !layer.visible).map((layer) => layer.id),
+  planRatesRef.current = {
+    land: landRate,
+    building: buildingRate,
+    compensation: compensationPct,
+    contingency: contingencyPct,
+  };
+  useEffect(() => {
+    const view = mapApi.current?.view;
+    if (!view?.map) return;
+    view.map.basemap = aerialOn ? "satellite" : "gray-vector";
+  }, [mapTabKey, aerialOn]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "rwanda-lrs-cost-projects",
+        JSON.stringify({
+          projects: reserveProjects,
+          activeId: reserveProjectId,
+        }),
+      );
+    } catch {
+      /* A large parcel list can exceed the browser store. The comparison still works this session. */
+    }
+  }, [reserveProjects, reserveProjectId]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "rwanda-lrs-parcel-status",
+        JSON.stringify(parcelStatus),
+      );
+    } catch {
+      /* Status stays in memory for this session. */
+    }
+  }, [parcelStatus]);
+  useEffect(() => {
+    // Intentionally do not persist proof documents (data URLs) to localStorage.
+    try {
+      localStorage.removeItem("rwanda-lrs-parcel-proofs");
+    } catch {
+      /* Proofs remain in memory for this session only. */
+    }
+  }, [parcelProofs]);
+  useEffect(
+    () =>
+      watchStoredUser((user) => {
+        const allowed = userCanEdit(user);
+        setCanEditLrs(allowed);
+        if (!allowed) {
+          setViewMode((mode) => (mode === "edit" ? "overview" : mode));
+        }
+      }),
+    [],
   );
 
   useEffect(() => {
@@ -229,13 +564,21 @@ export default function App() {
       setEvents([]);
       setCursor(null);
       setActiveEvent(null);
+      setActiveId(null);
+      setSegment(null);
+      setSegmentStart(null);
+      setSelectingSegment(false);
+      setCompare(null);
+      setCompareCursor(null);
+      setCompareEvent(null);
+      setMapLayers([]);
       return undefined;
     }
     let cancel = false;
     routeLoadingRef.current = true;
     setRouteLoading(true);
     setStatus(`Loading route ${routeId} …`);
-    setRoute(null);
+    // Keep previous highlight until the new route arrives; clear events only.
     setEvents([]);
     setMapLayers([]);
     setSegment(null);
@@ -243,10 +586,15 @@ export default function App() {
     setSegmentStart(null);
     setCursor(null);
     setActiveEvent(null);
+    // Instant road-network highlight while geometry loads.
+    mapApi.current?.applyRouteEffect?.({ id: routeId }, null);
     loadRoute(routeId)
       .then(async (next) => {
         if (cancel) return;
+        // Highlight + zoom as soon as geometry is ready (don't wait for events).
         setRoute(next);
+        routeLoadingRef.current = false;
+        setRouteLoading(false);
         const span = Math.min(WINDOW_KM, next.lengthKm || WINDOW_KM);
         const hit =
           pendingPoint.current &&
@@ -275,12 +623,12 @@ export default function App() {
         );
       })
       .catch((error) => {
-        if (!cancel) setStatus(error.message);
-      })
-      .finally(() => {
-        if (cancel) return;
-        routeLoadingRef.current = false;
-        setRouteLoading(false);
+        if (!cancel) {
+          setRoute(null);
+          setStatus(error.message);
+          routeLoadingRef.current = false;
+          setRouteLoading(false);
+        }
       });
     return () => {
       cancel = true;
@@ -317,7 +665,10 @@ export default function App() {
     setCursor({ measure: item.measure, source: "chart" });
     if (item.kind === "span" && route && item.to > item.from) {
       const pad = Math.max(0.15, (item.to - item.from) * 0.2);
-      setWindowKm([Math.max(0, item.from - pad), Math.min(route.lengthKm, item.to + pad)]);
+      setWindowKm([
+        Math.max(0, item.from - pad),
+        Math.min(route.lengthKm, item.to + pad),
+      ]);
       return;
     }
     const span = windowKm[1] - windowKm[0];
@@ -557,7 +908,7 @@ export default function App() {
   );
   const onSegmentClick = useCallback(
     (longitude, latitude) => {
-      if (!route) return;
+      if (!route) return false;
       const hit = locateOnRoute(
         route.vertices,
         route.measures,
@@ -565,6 +916,7 @@ export default function App() {
         0.3,
       );
       if (hit) onSegmentPoint(hit.measure);
+      return Boolean(hit);
     },
     [route, onSegmentPoint],
   );
@@ -582,177 +934,345 @@ export default function App() {
     return () => cancelAnimationFrame(frame);
   }, [editingPage]);
   const routeNameOf = (target) => {
-    if (target?.trajectory && target.trajectory !== "Road Network") return target.trajectory;
+    if (target?.trajectory && target.trajectory !== "Road Network")
+      return target.trajectory;
     const item = catalog.find((entry) => entry.id === target?.id);
-    if (item?.code && item.code !== item.id && item.code !== "Road Network") return item.code;
-    const attributes = target?.features?.find((feature) => feature.attributes)?.attributes || {};
-    const key = Object.keys(attributes).find((name) => /route_?name$/i.test(name));
+    if (item?.code && item.code !== item.id && item.code !== "Road Network")
+      return item.code;
+    const attributes =
+      target?.features?.find((feature) => feature.attributes)?.attributes || {};
+    const key = Object.keys(attributes).find((name) =>
+      /route_?name$/i.test(name),
+    );
     const value = key ? String(attributes[key] ?? "").trim() : "";
     return value && value !== "Road Network" ? value : "";
   };
-  const onEditHit = useCallback((layerId, oid) => {
-    if (LRS_LAYER_DEFS.find((item) => item.id === layerId)?.readOnly) return;
-    const adding = placingId != null;
-    setPlacingId(null);
-    setLineAnchor(null);
-    setPlaceMarks(null);
-    setEditSelection({ layerId, oid });
-    setEditNotice(adding ? "That line is already on this road, so it is open to edit. Add again on a clear part of the road." : "");
-  }, [placingId]);
-  const onEditPlace = useCallback((longitude, latitude) => {
-    const layerId = placingId;
-    const layer = LRS_LAYER_DEFS.find((item) => item.id === layerId);
-    if (!layer) return;
-    if (!route?.vertices?.length) {
-      setStatus(routeId ? `Reading ${routeId}…` : "Select the road first. Click it on the map.");
-      return;
-    }
-    const hit = locateOnRoute(route.vertices, route.measures, [longitude, latitude], 0.4);
-    if (!hit) {
-      setStatus(`Click on the active road ${route.id}.`);
-      return;
-    }
-    const snapped = layer.kind === "line"
-      ? snapMeasureToEventEnds(events, layerId, hit.measure)
-      : { measure: hit.measure, snapped: false };
-    const measure = snapped.measure;
-    const onLine = pointAtMeasure(route.vertices, route.measures, measure) || hit.point;
-    const target = route;
-    const named = routeNameOf(target);
-    const shiftAside = (point, measure, meters) => {
-      const ahead = pointAtMeasure(target.vertices, target.measures, Math.min(target.lengthKm, measure + 0.05)) || point;
-      const behind = pointAtMeasure(target.vertices, target.measures, Math.max(0, measure - 0.05)) || point;
-      const dx = ahead[0] - behind[0];
-      const dy = ahead[1] - behind[1];
-      const len = Math.hypot(dx, dy) || 1;
-      const side = meters < 0 ? -1 : 1;
-      const dist = Math.abs(meters);
-      const lat = dist / 111320;
-      const lon = dist / (111320 * Math.max(0.2, Math.cos((point[1] * Math.PI) / 180)));
-      return [point[0] + (-dy / len) * lon * side, point[1] + (dx / len) * lat * side];
-    };
-    if (layer.kind === "point") {
-      const crowded = events.filter((item) => item.layerId === layer.id && Math.abs(item.measure - hit.measure) < 0.04);
-      const meters = crowded.length ? 12 * crowded.length * (crowded.length % 2 ? 1 : -1) : 0;
-      const point = meters ? shiftAside(onLine, hit.measure, meters) : onLine;
-      const notice = meters
-        ? `${layer.title} already sits here.\nShifted ${Math.abs(meters)} m aside\nso they do not overlap.`
-        : "";
-      setEditNotice(notice);
-      setEditSelection({
-        layerId,
-        routeId: target.id,
-        routeName: named,
-        measure,
-        notice,
-        geometry: { x: point[0], y: point[1], spatialReference: { wkid: 4326 } },
-      });
-      setPlaceMarks({ start: point, end: null, notice });
+  const onEditHit = useCallback(
+    (layerId, oid) => {
+      if (LRS_LAYER_DEFS.find((item) => item.id === layerId)?.readOnly) return;
+      const adding = placingId != null;
       setPlacingId(null);
       setLineAnchor(null);
-      return;
-    }
-    if (!lineAnchor || lineAnchor.routeId !== target.id) {
-      setEditNotice("");
-      setLineAnchor({
-        routeId: target.id,
-        routeName: named,
-        measure,
-        point: onLine,
-        vertices: target.vertices,
-        measures: target.measures,
-      });
-      setPlaceMarks({ start: onLine, end: null, line: true });
-      setStatus(
-        snapped.snapped
-          ? `Start at ${measure.toFixed(3)} km, where the other ${layer.title} ends. Click the end of your new line.`
-          : `Start at ${measure.toFixed(3)} km on ${target.id}. Click the end where you want it.`
+      setPlaceMarks(null);
+      setEditSelection({ layerId, oid });
+      setEditNotice(
+        adding
+          ? "That line is already on this road, so it is open to edit. Add again on a clear part of the road."
+          : "",
       );
-      return;
-    }
-    const from = Math.min(lineAnchor.measure, measure);
-    const to = Math.max(lineAnchor.measure, measure);
-    const slice = sliceVertices(lineAnchor.vertices, lineAnchor.measures, from, to);
-    if (to - from < 0.001 || slice.length < 2) {
-      const message = "Click a different point for the end of the line.";
-      setEditNotice(message);
-      setStatus(message);
-      return;
-    }
-    setEditNotice("");
-    setEditSelection({
-      layerId,
-      routeId: lineAnchor.routeId,
-      routeName: lineAnchor.routeName,
-      from,
-      to,
-      geometry: { paths: [slice], spatialReference: { wkid: 4326 } },
-    });
-    setPlaceMarks({ start: pointAtMeasure(lineAnchor.vertices, lineAnchor.measures, from) || lineAnchor.point, end: pointAtMeasure(lineAnchor.vertices, lineAnchor.measures, to) || onLine, path: slice });
-    setLineAnchor(null);
-    setPlacingId(null);
-    setEditNotice("");
-    setStatus(`Line from ${from.toFixed(3)} to ${to.toFixed(3)} km on ${lineAnchor.routeId}.`);
-  }, [placingId, route, routeId, lineAnchor, catalog, events]);
+    },
+    [placingId],
+  );
+  const onEditPlace = useCallback(
+    (longitude, latitude) => {
+      const layerId = placingId;
+      const layer = LRS_LAYER_DEFS.find((item) => item.id === layerId);
+      if (!layer) return;
+      if (!route?.vertices?.length) {
+        setStatus(
+          routeId
+            ? `Reading ${routeId}…`
+            : "Select the road first. Click it on the map.",
+        );
+        return;
+      }
+      const hit = locateOnRoute(
+        route.vertices,
+        route.measures,
+        [longitude, latitude],
+        0.4,
+      );
+      if (!hit) {
+        setStatus(`Click on the active road ${route.id}.`);
+        return;
+      }
+      const snapped =
+        layer.kind === "line"
+          ? snapMeasureToEventEnds(events, layerId, hit.measure)
+          : { measure: hit.measure, snapped: false };
+      const measure = snapped.measure;
+      const onLine =
+        pointAtMeasure(route.vertices, route.measures, measure) || hit.point;
+      const target = route;
+      const named = routeNameOf(target);
+      const shiftAside = (point, measure, meters) => {
+        const ahead =
+          pointAtMeasure(
+            target.vertices,
+            target.measures,
+            Math.min(target.lengthKm, measure + 0.05),
+          ) || point;
+        const behind =
+          pointAtMeasure(
+            target.vertices,
+            target.measures,
+            Math.max(0, measure - 0.05),
+          ) || point;
+        const dx = ahead[0] - behind[0];
+        const dy = ahead[1] - behind[1];
+        const len = Math.hypot(dx, dy) || 1;
+        const side = meters < 0 ? -1 : 1;
+        const dist = Math.abs(meters);
+        const lat = dist / 111320;
+        const lon =
+          dist / (111320 * Math.max(0.2, Math.cos((point[1] * Math.PI) / 180)));
+        return [
+          point[0] + (-dy / len) * lon * side,
+          point[1] + (dx / len) * lat * side,
+        ];
+      };
+      if (layer.kind === "point") {
+        const crowded = events.filter(
+          (item) =>
+            item.layerId === layer.id &&
+            Math.abs(item.measure - hit.measure) < 0.04,
+        );
+        const meters = crowded.length
+          ? 12 * crowded.length * (crowded.length % 2 ? 1 : -1)
+          : 0;
+        const point = meters ? shiftAside(onLine, hit.measure, meters) : onLine;
+        const notice = meters
+          ? `${layer.title} already sits here.\nShifted ${Math.abs(meters)} m aside\nso they do not overlap.`
+          : "";
+        setEditNotice(notice);
+        setEditSelection({
+          layerId,
+          routeId: target.id,
+          routeName: named,
+          measure,
+          notice,
+          geometry: {
+            x: point[0],
+            y: point[1],
+            spatialReference: { wkid: 4326 },
+          },
+        });
+        setPlaceMarks({ start: point, end: null, notice });
+        setPlacingId(null);
+        setLineAnchor(null);
+        return;
+      }
+      if (!lineAnchor || lineAnchor.routeId !== target.id) {
+        setEditNotice("");
+        setLineAnchor({
+          routeId: target.id,
+          routeName: named,
+          measure,
+          point: onLine,
+          vertices: target.vertices,
+          measures: target.measures,
+        });
+        setPlaceMarks({ start: onLine, end: null, line: true });
+        setStatus(
+          snapped.snapped
+            ? `Start at ${measure.toFixed(3)} km, where the other ${layer.title} ends. Click the end of your new line.`
+            : `Start at ${measure.toFixed(3)} km on ${target.id}. Click the end where you want it.`,
+        );
+        return;
+      }
+      const from = Math.min(lineAnchor.measure, measure);
+      const to = Math.max(lineAnchor.measure, measure);
+      const slice = sliceVertices(
+        lineAnchor.vertices,
+        lineAnchor.measures,
+        from,
+        to,
+      );
+      if (to - from < 0.001 || slice.length < 2) {
+        const message = "Click a different point for the end of the line.";
+        setEditNotice(message);
+        setStatus(message);
+        return;
+      }
+      setEditNotice("");
+      setEditSelection({
+        layerId,
+        routeId: lineAnchor.routeId,
+        routeName: lineAnchor.routeName,
+        from,
+        to,
+        geometry: { paths: [slice], spatialReference: { wkid: 4326 } },
+      });
+      setPlaceMarks({
+        start:
+          pointAtMeasure(lineAnchor.vertices, lineAnchor.measures, from) ||
+          lineAnchor.point,
+        end:
+          pointAtMeasure(lineAnchor.vertices, lineAnchor.measures, to) ||
+          onLine,
+        path: slice,
+      });
+      setLineAnchor(null);
+      setPlacingId(null);
+      setEditNotice("");
+      setStatus(
+        `Line from ${from.toFixed(3)} to ${to.toFixed(3)} km on ${lineAnchor.routeId}.`,
+      );
+    },
+    [placingId, route, routeId, lineAnchor, catalog, events],
+  );
 
   const onLeave = useCallback(() => {}, []);
-  const selectRoute = useCallback((id) => {
-    if (!id || routeLoadingRef.current || placingId != null) return;
-    const loaded = Boolean(route?.vertices?.length && routeKey(route.id) === routeKey(id));
-    if (!loaded) {
+  const selectRoute = useCallback(
+    (id) => {
+      if (!id || placingId != null) return;
+      const sameLoaded = Boolean(
+        route?.vertices?.length && routeKey(route.id) === routeKey(id),
+      );
+      if (sameLoaded) {
+        mapApi.current?.applyRouteEffect?.({ id }, null);
+        setFollow(true);
+        setStatus(`Route ${id} is already loaded.`);
+        return;
+      }
+      // New pick always wins, even if another route is still loading.
       routeLoadingRef.current = true;
       setRouteLoading(true);
-      if (String(routeId) === String(id)) setRouteTicket((ticket) => ticket + 1);
-    }
-    setRouteId(id);
-    setActiveId(null);
-    setActiveEvent(null);
-    setFollow(true);
-    setLineAnchor(null);
-    setPlaceMarks(null);
-    setEditNotice("");
-    if (placingId != null) {
-      const layer = LRS_LAYER_DEFS.find((item) => item.id === placingId);
-      setStatus(layer?.kind === "point"
-        ? `${id} is active. Click that road to place the point.`
-        : `${id} is active. Click the start yourself, then click the end.`);
-    }
-  }, [placingId, route, routeId]);
+      if (String(routeId) === String(id))
+        setRouteTicket((ticket) => ticket + 1);
+      mapApi.current?.applyRouteEffect?.({ id }, null);
+      setRouteId(id);
+      setActiveId(null);
+      setActiveEvent(null);
+      setFollow(true);
+      setLineAnchor(null);
+      setPlaceMarks(null);
+      setEditNotice("");
+      setStatus(`Loading route ${id}…`);
+    },
+    [placingId, route, routeId, setRouteId],
+  );
   const [focusing, setFocusing] = useState(null);
   const mapApi = useRef(null);
   useEffect(() => {
-    const rates = { land: landRate, building: buildingRate, compensation: compensationPct };
+    if (viewMode === "overview") return;
+    const frame = requestAnimationFrame(() => mapApi.current?.view?.resize?.());
+    return () => cancelAnimationFrame(frame);
+  }, [viewMode, focusPane, chartH, reserveSection]);
+  useEffect(() => {
+    if (!costPage || planDraw || planVerticesRef.current.length < 2)
+      return undefined;
+    const timer = window.setTimeout(
+      () => measurePlan(planVerticesRef.current, planWidthRef.current),
+      500,
+    );
+    return () => window.clearTimeout(timer);
+  }, [planWidth]);
+  useEffect(() => {
+    const rates = {
+      land: landRate,
+      building: buildingRate,
+      compensation: compensationPct,
+      contingency: contingencyPct,
+    };
     setPlanReport((current) => applyRates(current, rates));
-    setPlanOptions((current) => {
+    setReserveProjects((current) => {
       let changed = false;
-      const next = current.map((option) => {
-        const report = applyRates(option.report, rates);
-        if (report === option.report) return option;
-        changed = true;
-        return { ...option, report };
+      const next = current.map((project) => {
+        let projectChanged = false;
+        const scenarios = (project.scenarios || []).map((option) => {
+          const report = applyRates(option.report, rates);
+          if (report === option.report) return option;
+          projectChanged = true;
+          changed = true;
+          return { ...option, report };
+        });
+        return projectChanged ? { ...project, scenarios } : project;
       });
       return changed ? next : current;
     });
-  }, [landRate, buildingRate, compensationPct]);
+  }, [landRate, buildingRate, compensationPct, contingencyPct]);
   useEffect(() => {
     if (costPage) return;
     setPlanDraw(false);
     setPlanEdit(false);
+    setPlanVertexMode(null);
+    setPlanMeasure(false);
     planVerticesRef.current = [];
     setPlanVertices([]);
     setPlanReport(null);
     setPlanOpen(false);
     mapApi.current?.clearPlan?.();
   }, [costPage]);
+  const persistScenarioGeometry = (id, vertices, width, report) => {
+    if (!id || !vertices?.length) return;
+    const path = vertices.map((point) => [...point]);
+    setReserveProjects((current) =>
+      current.map((project) =>
+        project.id !== reserveProjectId
+          ? project
+          : {
+              ...project,
+              scenarios: project.scenarios.map((item) =>
+                item.id !== id
+                  ? item
+                  : {
+                      ...item,
+                      vertices: path,
+                      width: width ?? item.width,
+                      report: report || item.report,
+                    },
+              ),
+            },
+      ),
+    );
+  };
+  const loadScenarioForEdit = (id) => {
+    const option = planOptions.find((item) => item.id === id);
+    if (!option?.vertices?.length) return false;
+    const vertices = option.vertices.map((point) => [...point]);
+    planVerticesRef.current = vertices;
+    setPlanVertices(vertices);
+    setPlanWidth(option.width);
+    const applied = applyRates(option.report, planRatesRef.current);
+    setPlanReport(applied);
+    setPlanActive(id);
+    setPlanOpen(true);
+    // Redraw corridor + saved parcel/building hits for this scenario.
+    mapApi.current?.showPlanOptions?.(
+      planOptions.map((item) =>
+        item.id === id ? { ...item, report: applied || item.report } : item,
+      ),
+      id,
+    );
+    return vertices.length >= 2;
+  };
   const measurePlan = (vertices, width) => {
     setPlanReport(null);
     setPlanOpen(true);
     setPlanBusy(true);
     const rates = planRatesRef.current;
-    mapApi.current.estimatePlan(vertices, width)
-      .then((report) => setPlanReport(applyRates(report, rates)))
-      .catch((error) => setPlanReport({ error: error.message || "Could not measure this reserve.", parcels: [], buildings: [], assets: [] }))
+    const activeId = planActiveRef.current;
+    const path = (vertices || []).map((point) => [...point]);
+    if (activeId) persistScenarioGeometry(activeId, path, width);
+    mapApi.current
+      .estimatePlan(vertices, width)
+      .then((report) => {
+        const applied = applyRates(report, rates);
+        setPlanReport(applied);
+        if (activeId) persistScenarioGeometry(activeId, path, width, applied);
+        if (report?.landPrices?.error) {
+          setStatus(`Village land prices could not be loaded (${report.landPrices.error}); land is not costed.`);
+        } else if (applied?.parcels?.length && applied.villagePriced < applied.parcels.length) {
+          setStatus(`${applied.parcels.length - applied.villagePriced} parcel(s) have no village price, so their land is not costed.`);
+        }
+      })
+      .catch((error) =>
+        setPlanReport({
+          error: error.message || "Could not measure this reserve.",
+          parcels: [],
+          buildings: [],
+          assets: [],
+        }),
+      )
       .finally(() => setPlanBusy(false));
+  };
+  // Snap puts only the start point (first click) on the road; the end stays where it is drawn.
+  const snappedPlanPoint = (longitude, latitude) => {
+    const point = [longitude, latitude];
+    if (!planSnapRef.current || !route?.vertices?.length) return point;
+    if (planVerticesRef.current.length) return point;
+    return attachStartOnRoad([point], route.vertices)[0];
   };
   const mapRef = useRoadMap({
     mapApi,
@@ -783,44 +1303,156 @@ export default function App() {
     editing: editingPage,
     pavement: pavementPage,
     planning: costPage && parcelsOn,
+    rivers: costPage && riversOn,
+    buildings: costPage && buildingsOn,
     planDraw,
+    planMeasure,
     planEdit,
+    planVertexMode: planVertexMode || "move",
     planVertices,
     planWidth,
+    planSnapPoint: snappedPlanPoint,
     onPlanClick: (longitude, latitude) => {
-      const next = appendVertex(planVerticesRef.current, [longitude, latitude]);
+      const next = appendVertex(
+        planVerticesRef.current,
+        snappedPlanPoint(longitude, latitude),
+      );
       planVerticesRef.current = next;
       setPlanVertices(next);
     },
     onPlanFinish: (longitude, latitude) => {
-      const next = appendVertex(planVerticesRef.current, [longitude, latitude]);
+      const next = appendVertex(
+        planVerticesRef.current,
+        snappedPlanPoint(longitude, latitude),
+      );
       if (next.length < 2) return;
       planVerticesRef.current = next;
       setPlanVertices(next);
       setPlanDraw(false);
-      setPlanEdit(false);
-      setPlanActive(null);
+      const editingScenario = Boolean(planActiveRef.current);
+      setPlanEdit(editingScenario);
+      setPlanVertexMode(editingScenario ? "move" : null);
       measurePlan(next, planWidthRef.current);
+      if (!editingScenario) setPlanSaveTick((tick) => tick + 1);
     },
     onPlanCommit: (vertices) => {
-      planVerticesRef.current = vertices;
-      setPlanVertices(vertices);
+      const next =
+        planSnapRef.current && route?.vertices?.length
+          ? attachStartOnRoad(vertices, route.vertices)
+          : vertices;
+      planVerticesRef.current = next;
+      setPlanVertices(next);
       setPlanDraw(false);
       setPlanEdit(true);
-      setPlanActive(null);
-      measurePlan(vertices, planWidthRef.current);
+      setPlanVertexMode((mode) =>
+        mode === "shift"
+          ? "shift"
+          : mode === "continue"
+            ? "move"
+            : mode || "move",
+      );
+      measurePlan(next, planWidthRef.current);
     },
     placing: placingId != null,
     onEditHit,
     onEditPlace,
     placeMarks,
     placeAnchor: lineAnchor,
+    planReports: !costPage
+      ? null
+      : planReport && !planReport.error
+        ? [{ report: planReport, name: "" }]
+        : planShowAll
+          ? planOptions.filter((option) => option.report).map((option) => ({ report: option.report, name: option.label || "" }))
+          : null,
+    onParcelPick: costPage
+      ? (key) =>
+          setPickedParcel((current) => ({ key, nonce: current.nonce + 1 }))
+      : null,
   });
+
+  const shownEvents = useMemo(() => {
+    const hidden = new Set(hiddenLayerIds);
+    return events.filter((item) => !hidden.has(item.layerId));
+  }, [events, hiddenLayerIds]);
 
   const nearby = useMemo(() => {
     if (!cursor) return [];
-    return featuresAtMeasure(events, cursor.measure, 0.4);
-  }, [cursor, events]);
+    return featuresAtMeasure(shownEvents, cursor.measure, 0.4);
+  }, [cursor, shownEvents]);
+
+  const routeLayerSummary = useMemo(() => {
+    const layers = new Map();
+    shownEvents.forEach((item) => {
+      const entry = layers.get(item.layerId) || {
+        id: item.layerId,
+        title: item.title,
+        group: item.group,
+        kind: item.kind,
+        shape: item.shape,
+        color: item.color,
+        count: 0,
+        km: 0,
+      };
+      entry.count += 1;
+      if (item.kind === "span") entry.km += Math.max(0, item.to - item.from);
+      layers.set(item.layerId, entry);
+    });
+    const bags = new Map();
+    [...layers.values()]
+      .sort((a, b) => b.count - a.count)
+      .forEach((entry) => {
+        const list = bags.get(entry.group) || [];
+        list.push(entry);
+        bags.set(entry.group, list);
+      });
+    return [...bags.entries()];
+  }, [shownEvents]);
+
+  const routeAssets = useMemo(() => {
+    const layers = new Map();
+    events.forEach((item) => {
+      const entry = layers.get(item.layerId) || {
+        id: item.layerId,
+        title: item.title,
+        kind: item.kind,
+        count: 0,
+        km: 0,
+        types: new Map(),
+      };
+      entry.count += 1;
+      if (item.kind === "span") {
+        const length = Math.max(0, item.to - item.from);
+        entry.km += length;
+        const type = entry.types.get(item.name) || {
+          name: item.name,
+          color: item.color,
+          km: 0,
+          count: 0,
+          segments: [],
+        };
+        type.km += length;
+        type.count += 1;
+        type.color = item.color || type.color;
+        type.segments.push(item);
+        entry.types.set(item.name, type);
+      }
+      layers.set(item.layerId, entry);
+    });
+    return LRS_LAYER_DEFS.map((def) => {
+      const entry = layers.get(def.id);
+      if (!entry) return null;
+      const types = [...entry.types.values()]
+        .map((type) => ({
+          ...type,
+          segments: [...type.segments].sort((a, b) => a.from - b.from),
+        }))
+        .sort((a, b) => b.km - a.km);
+      return { ...entry, types };
+    }).filter(Boolean);
+  }, [events]);
+  const [openAssetId, setOpenAssetId] = useState(null);
+  const [openTypeKey, setOpenTypeKey] = useState("");
 
   const grouped = useMemo(() => {
     const bags = new Map();
@@ -881,6 +1513,58 @@ export default function App() {
     });
   };
 
+  const routeSummary = useMemo(() => {
+    const read = (pattern) => {
+      for (const feature of route?.features || []) {
+        const attrs = feature.attributes || {};
+        const key = Object.keys(attrs).find(
+          (name) =>
+            pattern.test(name) &&
+            attrs[name] != null &&
+            String(attrs[name]).trim(),
+        );
+        if (key) return String(attrs[key]).trim();
+      }
+      return "";
+    };
+    const counts = new Map();
+    events
+      .filter((item) => item.layerId === 10 && item.name)
+      .forEach((item) => {
+        counts.set(item.name, (counts.get(item.name) || 0) + 1);
+      });
+    const surface =
+      [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ||
+      read(/surface|pavement/i);
+    return {
+      id: route?.id || "",
+      name:
+        read(/routename|roadname|linkname/i) ||
+        (route?.trajectory && route.trajectory !== route.id
+          ? route.trajectory
+          : ""),
+      classification:
+        read(/class|category|functional/i) || route?.roadClass || "",
+      length: route?.lengthKm,
+      surface,
+    };
+  }, [route, events]);
+
+  const clearRoute = () => {
+    if (placingId != null) return;
+    setRouteId("");
+    setActiveId(null);
+    setActiveEvent(null);
+    setSegment(null);
+    setSegmentStart(null);
+    setSelectingSegment(false);
+    setCompare(null);
+    setFollow(false);
+    setStatus(
+      "Route cleared. Click a road on the map or search for another route.",
+    );
+  };
+
   const shiftWindow = (delta) => {
     if (!route) return;
     setWindowKm(([from, to]) => {
@@ -891,263 +1575,732 @@ export default function App() {
   };
 
   return (
-   <div className="app-container">
-    <LoginGate />
-    <Sidebar viewMode={viewMode} onChange={setViewMode} />
-        <div className={`app${editingPage ? " page-edit" : ""}`}>
-      <header className="topbar">
-        <div>
-          {/* <p className="eyebrow">Rwanda Space Agency · Linear referencing</p> */}
-          <h3>Road Location Reference Application</h3>
-        </div>
-        <div className="top-actions">
-          <button
-            type="button"
-            className="export-excel"
-            disabled={!route || events.length === 0}
-            title={route ? `Download assets for ${route.id}` : "Choose a road first"}
-            onClick={() => {
-              if (compareShown) exportComparison({ route, events }, compareShown);
-              else if (segment) exportSegmentAssets(route, events, segment);
-              else exportRouteAssets(route, events);
-            }}
-          >
-            {compareShown ? "Export comparison" : segment ? "Export segment" : "Export Excel"}
-          </button>
-          <button
-            type="button"
-            className="print-pdf"
-            disabled={!route || events.length === 0 || printing}
-            title={route ? `Print ${route.id}` : "Choose a road first"}
-            onClick={() => {
-              setPrinting(true);
-              const job = compareShown
-                ? printMapReport({
-                  bag: mapApi.current,
-                  a: { route, events },
-                  b: compareShown,
-                  charts: chartSnapshots(),
-                  segment: segment ? { routeId: route.id, from: segment.from, to: segment.to, events } : null,
-                })
-                : printRouteReport({
-                  bag: mapApi.current,
-                  route,
-                  events,
-                  segment: segment || null,
-                  charts: chartSnapshots(),
+    <div className="app-container">
+      <LoginGate />
+      <Sidebar
+        viewMode={viewMode}
+        onChange={(mode) => {
+          if (mode === "edit" && !canEditLrs && !userCanEdit()) {
+            setStatus(
+              "Your portal account cannot open Edit. Ask an administrator for an editor or publisher role.",
+            );
+            return;
+          }
+          setViewMode(mode);
+        }}
+      />
+      <div
+        className={`app${editingPage ? " page-edit" : ""}${overviewPage ? " page-overview" : ""}${trafficPage ? " page-traffic" : ""}${costPage ? " page-reserve" : ""}${costPage && reserveSection !== "budget" ? " page-reserve-board" : ""}${pavementPage ? " page-pms" : ""}`}
+      >
+        <header className="topbar">
+          <div>
+            {/* <p className="eyebrow">Rwanda Space Agency · Linear referencing</p> */}
+            <h3>Road Location Reference System</h3>
+          </div>
+
+          <div className="top-actions">
+            <button
+              type="button"
+              className="theme-toggle"
+              aria-pressed={theme === "dark"}
+              title={
+                theme === "dark"
+                  ? "Switch to light mode"
+                  : "Switch to dark mode"
+              }
+              onClick={() => {
+                const next = theme === "dark" ? "light" : "dark";
+                document.documentElement.dataset.theme = next;
+                try {
+                  localStorage.setItem(THEME_STORE, next);
+                } catch {
+                  /* the theme still changes for this visit */
+                }
+                setTheme(next);
+              }}
+            >
+              {theme === "dark" ? <FiSun /> : <FiMoon />}
+              <span>{theme === "dark" ? "Light" : "Dark"}</span>
+            </button>
+            <button
+              type="button"
+              className="export-excel"
+              disabled={!route || events.length === 0}
+              title={
+                route
+                  ? `Download assets for ${route.id}`
+                  : "Choose a road first"
+              }
+              onClick={() => {
+                if (compareShown)
+                  exportComparison({ route, events }, compareShown);
+                else if (segment) exportSegmentAssets(route, events, segment);
+                else exportRouteAssets(route, events);
+              }}
+            >
+              <assetIcons.ExcelLogo className="file-logo" aria-hidden="true" />
+              <span>
+                {compareShown
+                  ? "Export comparison"
+                  : segment
+                    ? "Export segment"
+                    : "Excel"}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="print-pdf"
+              disabled={!route || events.length === 0 || printing}
+              title={route ? `Print ${route.id}` : "Choose a road first"}
+              onClick={() => {
+                setPrinting(true);
+                const job = compareShown
+                  ? printMapReport({
+                      bag: mapApi.current,
+                      a: { route, events },
+                      b: compareShown,
+                      charts: chartSnapshots(),
+                      segment: segment
+                        ? {
+                            routeId: route.id,
+                            from: segment.from,
+                            to: segment.to,
+                            events,
+                          }
+                        : null,
+                    })
+                  : printRouteReport({
+                      bag: mapApi.current,
+                      route,
+                      events,
+                      segment: segment || null,
+                      charts: chartSnapshots(),
+                    });
+                job
+                  .catch((error) => setStatus(error.message || "Print failed."))
+                  .finally(() => setPrinting(false));
+              }}
+            >
+              <assetIcons.PdfLogo className="file-logo" aria-hidden="true" />
+              <span>{printing ? "Printing…" : "PDF"}</span>
+            </button>
+            <ProfileMenu />
+          </div>
+        </header>
+        <div className="workspace">
+          {costPage && (
+            <CostPlan
+              section={reserveSection}
+              pickedParcel={pickedParcel}
+              onLayout={() => mapApi.current?.view?.resize?.()}
+              onSection={setReserveSection}
+              catalog={catalog}
+              routeId={route?.id || routeId}
+              routeReady={Boolean(route?.vertices?.length)}
+              onSelectRoute={selectRoute}
+              drawing={planDraw}
+              measuring={planMeasure}
+              editing={planEdit || planVertexMode != null}
+              vertexMode={planVertexMode}
+              snapping={planSnap}
+              vertices={planVertices}
+              width={planWidth}
+              landRate={landRate}
+              buildingRate={buildingRate}
+              disturbancePct={compensationPct}
+              contingencyPct={contingencyPct}
+              busy={planBusy}
+              report={planReport}
+              savePrompt={planSaveTick}
+              options={planOptions}
+              activeId={planActive}
+              showAllScenarios={planShowAll}
+              note={planNote}
+              projects={reserveProjects}
+              projectId={reserveProjectId}
+              onCreateProject={(name) => {
+                const trimmed = String(name || "").trim();
+                const taken = reserveProjects.some(
+                  (project) =>
+                    String(project.name || "")
+                      .trim()
+                      .toLowerCase() === trimmed.toLowerCase(),
+                );
+                if (taken) {
+                  setStatus("Two projects cannot have the same name.");
+                  return false;
+                }
+                const id = `project-${Date.now()}`;
+                setReserveProjects((current) => [
+                  ...current,
+                  {
+                    id,
+                    name: trimmed || `Project ${current.length + 1}`,
+                    note: "",
+                    scenarios: [],
+                  },
+                ]);
+                setReserveProjectId(id);
+                setPlanActive(null);
+                setPlanShowAll(false);
+                return true;
+              }}
+              onSelectProject={(id) => {
+                setReserveProjectId(id);
+                setPlanActive(null);
+                setPlanShowAll(false);
+                setPlanDraw(false);
+                setPlanEdit(false);
+                setPlanMeasure(false);
+                if (!id) {
+                  planVerticesRef.current = [];
+                  setPlanVertices([]);
+                  setPlanReport(null);
+                  setPlanOpen(false);
+                  mapApi.current?.clearPlan?.();
+                  return;
+                }
+                const next = reserveProjects.find(
+                  (project) => project.id === id,
+                );
+                const scenarios = next?.scenarios || [];
+                if (scenarios.length)
+                  mapApi.current?.showPlanOptions?.(scenarios, null);
+                else mapApi.current?.clearPlan?.();
+              }}
+              parcelsOn={parcelsOn}
+              aerialOn={aerialOn}
+              riversOn={riversOn}
+              buildingsOn={buildingsOn}
+              parcelStatus={parcelStatus}
+              parcelProofs={parcelProofs}
+              onParcelStatus={(key, status, proofs = []) => {
+                setParcelStatus((current) => ({ ...current, [key]: status }));
+                if (!proofs.length) return;
+                const stamped = proofs.map((proof) => ({
+                  ...proof,
+                  status,
+                }));
+                setParcelProofs((current) => ({
+                  ...current,
+                  [key]: [...(current[key] || []), ...stamped],
+                }));
+              }}
+              onRemoveParcelProof={(key, proofId) => {
+                setParcelProofs((current) => ({
+                  ...current,
+                  [key]: (current[key] || []).filter(
+                    (proof) => proof.id !== proofId,
+                  ),
+                }));
+              }}
+              onNote={(note) => {
+                setReserveProjects((current) =>
+                  current.map((project) =>
+                    project.id === reserveProjectId
+                      ? { ...project, note }
+                      : project,
+                  ),
+                );
+              }}
+              onWidth={(value) => {
+                const next = Number(value);
+                if (Number.isFinite(next))
+                  setPlanWidth(Math.max(1, Math.min(2000, next)));
+              }}
+              onLand={(value) => {
+                const next = Number(value);
+                if (Number.isFinite(next)) setLandRate(Math.max(0, next));
+              }}
+              onBuilding={(value) => {
+                const next = Number(value);
+                if (Number.isFinite(next)) setBuildingRate(Math.max(0, next));
+              }}
+              onDisturbance={(value) => {
+                const next = Number(value);
+                if (Number.isFinite(next))
+                  setCompensationPct(Math.max(0, Math.min(100, next)));
+              }}
+              onContingency={(value) => {
+                const next = Number(value);
+                if (Number.isFinite(next))
+                  setContingencyPct(Math.max(0, Math.min(100, next)));
+              }}
+              onMeasure={() => {
+                setPlanMeasure((value) => {
+                  if (!value) {
+                    setPlanDraw(false);
+                    setPlanEdit(false);
+                    setPlanVertexMode(null);
+                  }
+                  return !value;
                 });
-              job.catch((error) => setStatus(error.message || "Print failed.")).finally(() => setPrinting(false));
-            }}
-          >
-            {printing ? "Printing…" : "Print"}
-          </button>
-          <ProfileMenu />
-        </div>
-    
-      </header>
-      <div className="workspace">
-        {/* <Planner
-          route={route}
-          windowKm={windowKm}
-          projects={routeProjects}
-          events={events}
-          activeId={activeId}
-          onSelect={(project) => {
-            setActiveId(project.id);
-            const pad = Math.max(0.2, (project.endKm - project.startKm) * 0.1);
-            setWindowKm([Math.max(0, project.startKm - pad), project.endKm + pad]);
-            setFollow(false);
-          }}
-          onUpdate={(next) => setProjects((prev) => prev.map((project) => (project.id === next.id ? next : project)))}
-          onDelete={(target) => {
-            setProjects((prev) => prev.filter((project) => project.id !== target.id));
-            setActiveId(null);
-          }}
-          onCreate={(draft) => {
-            const project = { ...draft, id: `p-${Date.now()}` };
-            setProjects((prev) => [project, ...prev]);
-            setActiveId(project.id);
-          }}
-        /> */}
-        {costPage && (
-          <CostPlan
-            drawing={planDraw}
-            editing={planEdit}
-            vertices={planVertices}
-            width={planWidth}
-            landRate={landRate}
-            buildingRate={buildingRate}
-            compensationPct={compensationPct}
-            busy={planBusy}
-            report={planReport}
-            open={planOpen}
-            options={planOptions}
-            activeId={planActive}
-            onWidth={(value) => {
-              const next = Number(value);
-              if (Number.isFinite(next)) setPlanWidth(Math.max(1, Math.min(2000, next)));
-            }}
-            onLand={(value) => {
-              const next = Number(value);
-              if (Number.isFinite(next)) setLandRate(Math.max(0, next));
-            }}
-            onBuilding={(value) => {
-              const next = Number(value);
-              if (Number.isFinite(next)) setBuildingRate(Math.max(0, next));
-            }}
-            onCompensation={(value) => {
-              const next = Number(value);
-              if (Number.isFinite(next)) setCompensationPct(Math.max(0, Math.min(100, next)));
-            }}
-            onDraw={() => {
-              setPlanDraw(true);
-              setPlanEdit(false);
-              setPlanActive(null);
-              planVerticesRef.current = [];
-              setPlanVertices([]);
-              setPlanReport(null);
-              setPlanOpen(false);
-              mapApi.current?.clearPlan?.();
-            }}
-            onFinish={() => {
-              if (planVerticesRef.current.length < 2) return;
-              setPlanDraw(false);
-              setPlanEdit(false);
-              setPlanActive(null);
-              measurePlan(planVerticesRef.current, planWidthRef.current);
-            }}
-            onReshape={() => {
-              if (planVerticesRef.current.length < 2) return;
-              setPlanDraw(false);
-              setPlanEdit(true);
-              mapApi.current?.drawReserve?.(planVerticesRef.current, planWidthRef.current);
-            }}
-            onApply={() => {
-              if (planVerticesRef.current.length < 2) return;
-              setPlanActive(null);
-              measurePlan(planVerticesRef.current, planWidthRef.current);
-            }}
-            onKeep={() => {
-              if (!planReport || planReport.error) return;
-              const id = `opt-${Date.now()}`;
-              setPlanOptions((current) => [...current, {
-                id,
-                label: `Option ${current.length + 1}`,
-                vertices: planVertices.map((point) => [...point]),
-                width: planWidth,
-                report: planReport,
-              }]);
-              setPlanActive(id);
-            }}
-            onShowOption={(id) => {
-              const option = planOptions.find((item) => item.id === id);
-              if (!option) return;
-              planVerticesRef.current = option.vertices;
-              setPlanVertices(option.vertices);
-              setPlanWidth(option.width);
-              setPlanReport(applyRates(option.report, planRatesRef.current));
-              setPlanDraw(false);
-              setPlanEdit(false);
-              setPlanActive(id);
-              setPlanOpen(true);
-              mapApi.current?.drawReserve?.(option.vertices, option.width);
-            }}
-            onRemoveOption={(id) => {
-              setPlanOptions((current) => current.filter((item) => item.id !== id));
-              setPlanActive((current) => (current === id ? null : current));
-            }}
-            onOpen={() => setPlanOpen(true)}
-            onClear={() => {
-              setPlanDraw(false);
-              setPlanEdit(false);
-              setPlanActive(null);
-              planVerticesRef.current = [];
-              setPlanVertices([]);
-              setPlanReport(null);
-              setPlanOpen(false);
-              mapApi.current?.clearPlan?.();
-            }}
-            onClose={() => setPlanOpen(false)}
-            onExportFail={(message) => setStatus(message || "Could not export the budget.")}
-          />
-        )}
-        {pavementPage && <PavementPanel mapApi={mapApi} />}
-        {editingPage && (
-          <EditorSidebar
-            hiddenLayerIds={hiddenLayerIds}
-            onToggle={(id) => setHiddenLayerIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))}
-            placingId={placingId}
-            lineAnchor={lineAnchor}
-            catalog={catalog}
-            activeRouteId={route?.id || routeId}
-            activeRouteName={route ? routeNameOf(route) : ""}
-            roadReady={Boolean(route?.vertices?.length)}
-            onSelectRoute={selectRoute}
-            notice={editNotice}
-            onBeginAdd={(layer) => {
-              if (layer.readOnly) return;
-              setHiddenLayerIds((current) => current.filter((id) => id !== layer.id));
-              setEditSelection(null);
-              setLineAnchor(null);
-              setPlaceMarks(null);
-              setEditNotice("");
-              setPlacingId(layer.id);
-              setStatus(route
-                ? (layer.kind === "point"
-                  ? `${route.id} is active. Click it to place the point.`
-                  : `${route.id} is active. Click the start yourself, then click the end.`)
-                : "Select the road on the map first.");
-            }}
-            onCancelAdd={() => {
-              setPlacingId(null);
-              setLineAnchor(null);
-              setPlaceMarks(null);
-              setEditNotice("");
-              setStatus("");
-            }}
-          />
-        )}
-        <main ref={mainRef} style={{ gridTemplateRows: chartPage ? rowsFor(chartH) : "1fr" }}>
-          <section className={`map-pane${legendOpen ? " legend-open" : ""}`}>
-            <div ref={mapRef} className="map" />
-            {(routeLoading || focusing) && (
-              <div className="map-loader" role="status" aria-live="polite">
-                <div className="map-loader-card">
-                  <span className="spinner" />
-                  {routeLoading ? `Loading route ${routeId}…` : focusing}
-                </div>
-              </div>
-            )}
-            {editingPage && (
-              <EditorPopup
-                route={route}
-                events={events}
-                selection={editSelection}
-                onClear={(note) => {
-                  setEditSelection(null);
-                  setPlaceMarks(null);
-                  if (note?.sidebar) setEditNotice(note.sidebar);
-                }}
-                onSaved={async (layerId) => {
-                  if (!route) return;
-                  const located = await loadEvents(route);
-                  setEvents(located.events);
-                  setMapLayers(located.mapLayers);
-                  const def = LRS_LAYER_DEFS.find((item) => item.id === layerId);
-                  if (!def) return;
-                  const layer = await featuresForRoute(def, route);
-                  await mapApi.current?.showRouteLayer?.(def, layer.features || []);
+              }}
+              onSnap={() => {
+                const next = !planSnap;
+                setPlanSnap(next);
+                if (!next) return;
+                if (!route?.vertices?.length) {
+                  setStatus(
+                    "Select a base road. Snap puts the start of the new reserve on it.",
+                  );
+                  return;
+                }
+                if (planVerticesRef.current.length >= 2) {
+                  const current = planVerticesRef.current;
+                  const tied = attachStartOnRoad(current, route.vertices);
+                  const moved = lineLengthM(current[0], tied[0]) > 0.5;
+                  planVerticesRef.current = tied;
+                  setPlanVertices(tied);
+                  if (moved) measurePlan(tied, planWidthRef.current);
+                }
+              }}
+              onAlign={() => {
+                if (!route?.vertices?.length) {
+                  setStatus(
+                    "Select a base road. Align draws the new reserve on top of it.",
+                  );
+                  return;
+                }
+                if (planVerticesRef.current.length < 2) {
+                  setStatus(
+                    "Draw the new reserve first, then align it with the road.",
+                  );
+                  return;
+                }
+                const wrapped = alignOverRoad(
+                  planVerticesRef.current,
+                  route.vertices,
+                );
+                if (!wrapped) {
+                  setStatus("The new reserve does not span the selected road.");
+                  return;
+                }
+                planVerticesRef.current = wrapped;
+                setPlanVertices(wrapped);
+                setPlanDraw(false);
+                setPlanEdit(false);
+                setPlanVertexMode(null);
+                setPlanActive(null);
+                measurePlan(wrapped, planWidthRef.current);
+              }}
+              onParcels={() => setParcelsOn((value) => !value)}
+              onRivers={() => setRiversOn((value) => !value)}
+              onBuildings={() => setBuildingsOn((value) => !value)}
+              onShowParcel={(parcel) => {
+                setReserveSection("budget");
+                requestAnimationFrame(() => {
+                  mapApi.current?.view?.resize?.();
+                  mapApi.current?.focusPlanParcel?.(parcel);
+                });
+              }}
+              onAerial={() => {
+                setAerialOn((value) => {
+                  const next = !value;
                   const view = mapApi.current?.view;
-                  const geometry = editSelection?.geometry;
-                  if (!view || !geometry) return;
-                  const target = geometry.x != null
-                    ? new mapApi.current.Point({ longitude: geometry.x, latitude: geometry.y })
-                    : new mapApi.current.Polyline({ paths: geometry.paths, spatialReference: { wkid: 4326 } });
-                  view.goTo(geometry.x != null ? { target, zoom: 17 } : { target, padding: 72 }, { duration: 650 }).catch(() => {});
-                }}
-              />
-            )}
-            {(chartPage || costPage) && <div className="legend-box">
+                  if (view?.map)
+                    view.map.basemap = next ? "satellite" : "gray-vector";
+                  return next;
+                });
+              }}
+              onSelect={(id) => {
+                setPlanShowAll(false);
+                if (!loadScenarioForEdit(id)) setPlanActive(id);
+                setPlanDraw(false);
+                setPlanEdit(false);
+                setPlanVertexMode(null);
+              }}
+              onLegal={(id, legal) => {
+                setReserveProjects((current) =>
+                  current.map((project) =>
+                    project.id === reserveProjectId
+                      ? {
+                          ...project,
+                          scenarios: project.scenarios.map((item) =>
+                            item.id === id ? { ...item, legal } : item,
+                          ),
+                        }
+                      : project,
+                  ),
+                );
+              }}
+              onDraw={() => {
+                setPlanMeasure(false);
+                setPlanDraw(true);
+                setPlanEdit(false);
+                setPlanVertexMode(null);
+                setPlanActive(null);
+                setPlanShowAll(false);
+                planVerticesRef.current = [];
+                setPlanVertices([]);
+                setPlanReport(null);
+                setPlanOpen(false);
+                mapApi.current?.clearPlan?.();
+              }}
+              onFinish={() => {
+                if (planVerticesRef.current.length < 2) return;
+                const vertices =
+                  planSnap && route?.vertices?.length
+                    ? attachStartOnRoad(planVerticesRef.current, route.vertices)
+                    : planVerticesRef.current;
+                planVerticesRef.current = vertices;
+                setPlanVertices(vertices);
+                setPlanDraw(false);
+                const editingScenario = Boolean(planActiveRef.current);
+                setPlanEdit(editingScenario);
+                setPlanVertexMode(editingScenario ? "move" : null);
+                measurePlan(vertices, planWidthRef.current);
+                if (!editingScenario) setPlanSaveTick((tick) => tick + 1);
+              }}
+              onReshape={() => {
+                if (!planVertexMode) {
+                  if (planActive) loadScenarioForEdit(planActive);
+                  else if (
+                    planVerticesRef.current.length < 2 &&
+                    planOptions[0]
+                  ) {
+                    loadScenarioForEdit(planOptions[0].id);
+                  }
+                }
+                if (planVerticesRef.current.length < 2) {
+                  setStatus(
+                    "Select a saved scenario or draw an alignment first, then edit vertices.",
+                  );
+                  return;
+                }
+                setPlanMeasure(false);
+                setPlanDraw(false);
+                setPlanEdit(true);
+                setPlanVertexMode("move");
+                mapApi.current?.drawReserve?.(
+                  planVerticesRef.current,
+                  planWidthRef.current,
+                );
+              }}
+              onVertexMode={(mode) => {
+                if (!planVertexMode && planActive)
+                  loadScenarioForEdit(planActive);
+                if (planVerticesRef.current.length < 1) {
+                  setStatus(
+                    "Select a saved scenario or draw an alignment first.",
+                  );
+                  return;
+                }
+                if (mode !== "continue" && planVerticesRef.current.length < 2) {
+                  setStatus(
+                    "Add at least two points before moving or shifting.",
+                  );
+                  return;
+                }
+                setPlanMeasure(false);
+                setPlanVertexMode(mode);
+                if (mode === "continue") {
+                  setPlanDraw(true);
+                  setPlanEdit(false);
+                } else {
+                  setPlanDraw(false);
+                  setPlanEdit(true);
+                }
+                mapApi.current?.drawReserve?.(
+                  planVerticesRef.current,
+                  planWidthRef.current,
+                );
+              }}
+              onApply={() => {
+                if (planVerticesRef.current.length < 2) return;
+                measurePlan(planVerticesRef.current, planWidthRef.current);
+              }}
+              onKeep={(label) => {
+                if (!planReport || planReport.error) return false;
+                if (!reserveProject) {
+                  setStatus("Create a project before saving a scenario.");
+                  return false;
+                }
+                if (reserveProject.scenarios.length >= 3) {
+                  setStatus(
+                    "This project already has 3 scenarios. Remove one, or create another project.",
+                  );
+                  return false;
+                }
+                const nextLabel =
+                  String(label || "").trim() ||
+                  `Scenario ${reserveProject.scenarios.length + 1}`;
+                const taken = reserveProject.scenarios.some(
+                  (scenario) =>
+                    String(scenario.label || "")
+                      .trim()
+                      .toLowerCase() === nextLabel.toLowerCase(),
+                );
+                if (taken) {
+                  setStatus(
+                    "Two scenarios in this project cannot have the same name.",
+                  );
+                  return false;
+                }
+                const id = `opt-${Date.now()}`;
+                setReserveProjects((current) =>
+                  current.map((project) => {
+                    if (
+                      project.id !== reserveProjectId ||
+                      project.scenarios.length >= 3
+                    )
+                      return project;
+                    return {
+                      ...project,
+                      scenarios: [
+                        ...project.scenarios,
+                        {
+                          id,
+                          label: nextLabel,
+                          preferred: false,
+                          legal: "Proposed",
+                          vertices: planVertices.map((point) => [...point]),
+                          width: planWidth,
+                          report: planReport,
+                        },
+                      ],
+                    };
+                  }),
+                );
+                setPlanActive(id);
+                return true;
+              }}
+              onRename={(id, label) => {
+                const nextLabel = String(label || "").trim();
+                if (!nextLabel) {
+                  setStatus("Scenario name cannot be empty.");
+                  return false;
+                }
+                const taken = (reserveProject?.scenarios || []).some(
+                  (scenario) =>
+                    scenario.id !== id &&
+                    String(scenario.label || "")
+                      .trim()
+                      .toLowerCase() === nextLabel.toLowerCase(),
+                );
+                if (taken) {
+                  setStatus(
+                    "Two scenarios in this project cannot have the same name.",
+                  );
+                  return false;
+                }
+                setReserveProjects((current) =>
+                  current.map((project) =>
+                    project.id === reserveProjectId
+                      ? {
+                          ...project,
+                          scenarios: project.scenarios.map((item) =>
+                            item.id === id
+                              ? { ...item, label: nextLabel }
+                              : item,
+                          ),
+                        }
+                      : project,
+                  ),
+                );
+                return true;
+              }}
+              onPrefer={(id) => {
+                setReserveProjects((current) =>
+                  current.map((project) =>
+                    project.id === reserveProjectId
+                      ? {
+                          ...project,
+                          scenarios: project.scenarios.map((item) => ({
+                            ...item,
+                            preferred: item.id === id,
+                          })),
+                        }
+                      : project,
+                  ),
+                );
+              }}
+              onShowAll={() => {
+                setPlanShowAll(true);
+                setPlanActive(null);
+                setPlanDraw(false);
+                setPlanEdit(false);
+                setPlanVertexMode(null);
+                mapApi.current?.showPlanOptions?.(planOptions, null);
+              }}
+              onShowOption={(id) => {
+                setPlanShowAll(false);
+                loadScenarioForEdit(id);
+                setPlanDraw(false);
+                setPlanEdit(false);
+                setPlanVertexMode(null);
+              }}
+              onRemoveOption={(id) => {
+                const remaining = (reserveProject?.scenarios || []).filter(
+                  (item) => item.id !== id,
+                );
+                setReserveProjects((current) =>
+                  current.map((project) =>
+                    project.id === reserveProjectId
+                      ? {
+                          ...project,
+                          scenarios: project.scenarios.filter(
+                            (item) => item.id !== id,
+                          ),
+                        }
+                      : project,
+                  ),
+                );
+                const wasShowing = planActive === id;
+                setPlanActive((current) => (current === id ? null : current));
+                if (!remaining.length || wasShowing) {
+                  planVerticesRef.current = [];
+                  setPlanVertices([]);
+                  setPlanReport(null);
+                }
+                if (remaining.length)
+                  mapApi.current?.showPlanOptions?.(
+                    remaining,
+                    wasShowing ? null : planActive,
+                  );
+                else mapApi.current?.clearPlan?.();
+              }}
+              onOpen={() => setPlanOpen(true)}
+              onClear={() => {
+                setPlanDraw(false);
+                setPlanEdit(false);
+                setPlanVertexMode(null);
+                setPlanActive(null);
+                setPlanShowAll(false);
+                planVerticesRef.current = [];
+                setPlanVertices([]);
+                setPlanReport(null);
+                setPlanOpen(false);
+                mapApi.current?.clearPlan?.();
+              }}
+              onClose={() => setPlanOpen(false)}
+              onExportFail={(message) =>
+                setStatus(message || "Could not export the budget.")
+              }
+            />
+          )}
+          {pavementPage && <PavementApp />}
+          {overviewPage && (
+            <Overview query={overviewQuery} onQuery={setOverviewQuery} />
+          )}
+          {trafficPage && <TrafficApp />}
+          {editingPage && (
+            <EditorSidebar
+              hiddenLayerIds={hiddenLayerIds}
+              onToggle={(id) =>
+                setHiddenLayerIds((current) =>
+                  current.includes(id)
+                    ? current.filter((item) => item !== id)
+                    : [...current, id],
+                )
+              }
+              placingId={placingId}
+              lineAnchor={lineAnchor}
+              catalog={catalog}
+              activeRouteId={route?.id || routeId}
+              activeRouteName={route ? routeNameOf(route) : ""}
+              roadReady={Boolean(route?.vertices?.length)}
+              onSelectRoute={selectRoute}
+              notice={editNotice}
+              onBeginAdd={(layer) => {
+                if (layer.readOnly) return;
+                setHiddenLayerIds((current) =>
+                  current.filter((id) => id !== layer.id),
+                );
+                setEditSelection(null);
+                setLineAnchor(null);
+                setPlaceMarks(null);
+                setEditNotice("");
+                setPlacingId(layer.id);
+                setStatus(
+                  route
+                    ? layer.kind === "point"
+                      ? `${route.id} is active. Click it to place the point.`
+                      : `${route.id} is active. Click the start yourself, then click the end.`
+                    : "Select the road on the map first.",
+                );
+              }}
+              onCancelAdd={() => {
+                setPlacingId(null);
+                setLineAnchor(null);
+                setPlaceMarks(null);
+                setEditNotice("");
+                setStatus("");
+              }}
+            />
+          )}
+          <main
+            ref={mainRef}
+            className={`${overviewPage || trafficPage || pavementPage ? "is-hidden" : ""}${focusPane === "map" ? " focus-map" : ""}${focusPane === "chart" ? " focus-chart" : ""}`}
+            style={{ gridTemplateRows: chartPage ? rowsFor(chartH) : "1fr" }}
+          >
+            <section className={`map-pane${legendOpen ? " legend-open" : ""}`}>
+              <div ref={mapRef} className="map" />
+              {chartPage && (
+                <PaneControls
+                  enlarged={focusPane === "map"}
+                  onToggle={() =>
+                    setFocusPane(focusPane === "map" ? "split" : "map")
+                  }
+                />
+              )}
+              {(routeLoading || focusing) && (
+                <div className="map-loader" role="status" aria-live="polite">
+                  <div className="map-loader-card">
+                    <span className="spinner" />
+                    {routeLoading ? `Loading route ${routeId}…` : focusing}
+                  </div>
+                </div>
+              )}
+              {editingPage && (
+                <EditorPopup
+                  route={route}
+                  events={events}
+                  selection={editSelection}
+                  onClear={(note) => {
+                    setEditSelection(null);
+                    setPlaceMarks(null);
+                    if (note?.sidebar) setEditNotice(note.sidebar);
+                  }}
+                  onSaved={async (layerId) => {
+                    if (!route) return;
+                    const located = await loadEvents(route);
+                    setEvents(located.events);
+                    setMapLayers(located.mapLayers);
+                    const def = LRS_LAYER_DEFS.find(
+                      (item) => item.id === layerId,
+                    );
+                    if (!def) return;
+                    const layer = await featuresForRoute(def, route);
+                    await mapApi.current?.showRouteLayer?.(
+                      def,
+                      layer.features || [],
+                    );
+                    const view = mapApi.current?.view;
+                    const geometry = editSelection?.geometry;
+                    if (!view || !geometry) return;
+                    const target =
+                      geometry.x != null
+                        ? new mapApi.current.Point({
+                            longitude: geometry.x,
+                            latitude: geometry.y,
+                          })
+                        : new mapApi.current.Polyline({
+                            paths: geometry.paths,
+                            spatialReference: { wkid: 4326 },
+                          });
+                    view
+                      .goTo(
+                        geometry.x != null
+                          ? { target, zoom: 17 }
+                          : { target, padding: 72 },
+                        { duration: 650 },
+                      )
+                      .catch(() => {});
+                  }}
+                />
+              )}
+              {/* {(chartPage || costPage) && <div className="legend-box">
               <button
                 type="button"
                 className="legend-toggle"
@@ -1220,576 +2373,988 @@ export default function App() {
                   )}
                 </ul>
               )}
-            </div>}
-            {chartPage && createPortal(
-              <div className="analysis-panel">
-                <div className="analysis-tabs" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={panelTab === "nearest"}
-                    className={panelTab === "nearest" ? "on" : ""}
-                    onClick={() => setPanelTab("nearest")}
-                  >
-                    Nearest
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={panelTab === "segment"}
-                    className={panelTab === "segment" ? "on" : ""}
-                    onClick={() => setPanelTab("segment")}
-                  >
-                    Segment
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={panelTab === "compare"}
-                    className={panelTab === "compare" ? "on" : ""}
-                    onClick={() => setPanelTab("compare")}
-                  >
-                    Compare
-                  </button>
-                </div>
-                {panelTab === "compare" ? (
-                  <RouteCompare
-                    catalog={catalog}
-                    route={route}
-                    events={events}
-                    onCompareRoute={(next) => {
-                      setCompare(next);
-                      setCompareCursor(null);
-                      setCompareEvent(null);
-                      if (!next) return;
-                      setCompareWindow([
-                        0,
-                        Math.min(WINDOW_KM, next.route.lengthKm || WINDOW_KM),
-                      ]);
-                      const withAssets = new Set(
-                        [...events, ...next.events]
-                          .filter((item) => item.kind !== "span")
-                          .map((item) => item.layerId),
-                      );
-                      setHiddenLayerIds((current) =>
-                        current.filter((id) => !withAssets.has(id)),
-                      );
-                    }}
-                    onSelectA={focusEvent}
-                    onSelectB={focusCompareEvent}
-                    onOpenRoute={(id) => {
-                      if (id === routeId) return;
-                      setRouteId(id);
-                      setActiveId(null);
-                      setActiveEvent(null);
-                      setFollow(true);
-                    }}
-                    onPrint={({ a, b, speedA, speedB }) => {
-                      const charts = [...document.querySelectorAll(".chart-col")].map((col) => ({
-                        title: col.querySelector(".compare-chart-head b")?.textContent?.trim() || "",
-                        svg: col.querySelector("svg.chart")?.outerHTML || "",
-                      })).filter((chart) => chart.svg);
-                      return printMapReport({
-                        bag: mapApi.current,
-                        a,
-                        b,
-                        speedA,
-                        speedB,
-                        charts,
-                        segment: segment && route ? { routeId: route.id, from: segment.from, to: segment.to, events } : null,
-                      });
-                    }}
-                  />
-                ) : panelTab === "segment" ? (
-                  <SegmentAnalysis
-                    route={route}
-                    events={events}
-                    segment={segment}
-                    segmentStart={segmentStart}
-                    selecting={selectingSegment}
-                    windowKm={windowKm}
-                    onSegment={(next) => {
-                      setSegment(next);
-                      setSegmentStart(null);
-                      setSelectingSegment(false);
-                      if (next) {
-                        const pad = Math.max(
-                          0.05,
-                          (next.to - next.from) * 0.15,
-                        );
-                        setFollow(false);
-                        setWindowKm([
-                          Math.max(0, next.from - pad),
-                          Math.min(route.lengthKm, next.to + pad),
-                        ]);
-                      }
-                    }}
-                    onSelecting={(value) => {
-                      setSelectingSegment(value);
-                      if (!value) setSegmentStart(null);
-                    }}
-                    onSelectEvent={focusEvent}
-                    onPrint={() => printRouteReport({
-                      bag: mapApi.current,
-                      route,
-                      events,
-                      segment,
-                      charts: chartSnapshots(),
-                    }).catch((error) => setStatus(error.message || "Print failed."))}
-                  />
-                ) : (
-                  <>
-                    <div className="analysis-head">
-                      <b>Nearest road analysis</b>
-                      {origin && (
+            </div>} */}
+              {chartPage &&
+                createPortal(
+                  toolsOpen ? (
+                    <div className="analysis-panel">
+                      <div className="analysis-tools">
+                        <div className="analysis-tabs" role="tablist">
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={panelTab === "nearest"}
+                            className={panelTab === "nearest" ? "on" : ""}
+                            onClick={() => setPanelTab("nearest")}
+                          >
+                            Nearest
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={panelTab === "segment"}
+                            className={panelTab === "segment" ? "on" : ""}
+                            onClick={() => setPanelTab("segment")}
+                          >
+                            Segment
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={panelTab === "compare"}
+                            className={panelTab === "compare" ? "on" : ""}
+                            onClick={() => setPanelTab("compare")}
+                          >
+                            Compare
+                          </button>
+                        </div>
                         <button
                           type="button"
-                          className="link"
-                          onClick={() => setOrigin(null)}
+                          className="analysis-hide"
+                          onClick={() => setToolsOpen(false)}
+                          title="Hide nearest, segment, and compare"
                         >
-                          Clear
+                          Hide
                         </button>
+                      </div>
+                      {panelTab === "compare" ? (
+                        <RouteCompare
+                          catalog={catalog}
+                          route={route}
+                          events={events}
+                          onCompareRoute={(next) => {
+                            setCompare(next);
+                            setCompareCursor(null);
+                            setCompareEvent(null);
+                            if (!next) return;
+                            setCompareWindow([
+                              0,
+                              Math.min(
+                                WINDOW_KM,
+                                next.route.lengthKm || WINDOW_KM,
+                              ),
+                            ]);
+                            const withAssets = new Set(
+                              [...events, ...next.events]
+                                .filter((item) => item.kind !== "span")
+                                .map((item) => item.layerId),
+                            );
+                            setHiddenLayerIds((current) =>
+                              current.filter((id) => !withAssets.has(id)),
+                            );
+                          }}
+                          onSelectA={focusEvent}
+                          onSelectB={focusCompareEvent}
+                          onOpenRoute={(id) => {
+                            if (id === routeId) return;
+                            setRouteId(id);
+                            setActiveId(null);
+                            setActiveEvent(null);
+                            setFollow(true);
+                          }}
+                          onPrint={({ a, b, speedA, speedB }) => {
+                            const charts = [
+                              ...document.querySelectorAll(".chart-col"),
+                            ]
+                              .map((col) => ({
+                                title:
+                                  col
+                                    .querySelector(".compare-chart-head b")
+                                    ?.textContent?.trim() || "",
+                                svg:
+                                  col.querySelector("svg.chart")?.outerHTML ||
+                                  "",
+                              }))
+                              .filter((chart) => chart.svg);
+                            return printMapReport({
+                              bag: mapApi.current,
+                              a,
+                              b,
+                              speedA,
+                              speedB,
+                              charts,
+                              segment:
+                                segment && route
+                                  ? {
+                                      routeId: route.id,
+                                      from: segment.from,
+                                      to: segment.to,
+                                      events,
+                                    }
+                                  : null,
+                            });
+                          }}
+                        />
+                      ) : panelTab === "segment" ? (
+                        <SegmentAnalysis
+                          route={route}
+                          events={events}
+                          segment={segment}
+                          segmentStart={segmentStart}
+                          selecting={selectingSegment}
+                          windowKm={windowKm}
+                          onSegment={(next) => {
+                            setSegment(next);
+                            setSegmentStart(null);
+                            setSelectingSegment(false);
+                            if (next) {
+                              const pad = Math.max(
+                                0.05,
+                                (next.to - next.from) * 0.15,
+                              );
+                              setFollow(false);
+                              setWindowKm([
+                                Math.max(0, next.from - pad),
+                                Math.min(route.lengthKm, next.to + pad),
+                              ]);
+                            }
+                          }}
+                          onSelecting={(value) => {
+                            setSelectingSegment(value);
+                            if (!value) setSegmentStart(null);
+                          }}
+                          onSelectEvent={focusEvent}
+                          onPrint={() =>
+                            printRouteReport({
+                              bag: mapApi.current,
+                              route,
+                              events,
+                              segment,
+                              charts: chartSnapshots(),
+                            }).catch((error) =>
+                              setStatus(error.message || "Print failed."),
+                            )
+                          }
+                        />
+                      ) : (
+                        <>
+                          <div className="analysis-head">
+                            <b>Nearest road analysis</b>
+                            {origin && (
+                              <button
+                                type="button"
+                                className="link"
+                                onClick={() => setOrigin(null)}
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                          <p className="analysis-origin">
+                            {origin ? (
+                              <>
+                                {origin.label}{" "}
+                                <span>
+                                  {origin.point[1].toFixed(5)},{" "}
+                                  {origin.point[0].toFixed(5)}
+                                </span>
+                              </>
+                            ) : (
+                              "Search a place, use the location button, or pick a point on the map."
+                            )}
+                          </p>
+                          <button
+                            type="button"
+                            className={`analysis-pick${pickingOrigin ? " on" : ""}`}
+                            onClick={() => setPickingOrigin((value) => !value)}
+                          >
+                            {pickingOrigin
+                              ? "Click the map… (cancel)"
+                              : "Pick point on map"}
+                          </button>
+                          <label className="analysis-radius">
+                            <span>Distance</span>
+                            <input
+                              type="range"
+                              min="50"
+                              max="10000"
+                              step="50"
+                              value={radiusM}
+                              onChange={(event) => {
+                                setRadiusM(Number(event.target.value));
+                                setOrigin((current) =>
+                                  current?.wide
+                                    ? { ...current, wide: false }
+                                    : current,
+                                );
+                              }}
+                            />
+                            <input
+                              type="number"
+                              min="10"
+                              max="50000"
+                              step="10"
+                              value={radiusM}
+                              onChange={(event) => {
+                                setRadiusM(
+                                  Math.max(
+                                    10,
+                                    Number(event.target.value) || 10,
+                                  ),
+                                );
+                                setOrigin((current) =>
+                                  current?.wide
+                                    ? { ...current, wide: false }
+                                    : current,
+                                );
+                              }}
+                            />
+                            <em>m</em>
+                          </label>
+                          {origin && (
+                            <div className="analysis-results">
+                              {nearest.loading && (
+                                <em>Analysing roads within {radiusM} m…</em>
+                              )}
+                              {nearest.error && (
+                                <em className="error">{nearest.error}</em>
+                              )}
+                              {!nearest.loading &&
+                                !nearest.error &&
+                                nearest.results.length === 0 && (
+                                  <em>
+                                    No road within {radiusM} m. Increase the
+                                    distance.
+                                  </em>
+                                )}
+                              {!nearest.loading &&
+                                nearest.results.length > 0 && (
+                                  <ol>
+                                    {nearest.results.map((item, index) => (
+                                      <li key={item.id}>
+                                        <button
+                                          type="button"
+                                          className={
+                                            item.id === routeId ? "active" : ""
+                                          }
+                                          onClick={() => openNearest(item)}
+                                          title="Open this route in the chart"
+                                        >
+                                          <span
+                                            className={
+                                              index === 0
+                                                ? "rank first"
+                                                : "rank"
+                                            }
+                                          >
+                                            {index + 1}
+                                          </span>
+                                          <span className="road">
+                                            {item.id}
+                                            {item.code ? ` · ${item.code}` : ""}
+                                          </span>
+                                          <span className="dist">
+                                            {item.distanceKm < 1
+                                              ? `${Math.round(item.distanceKm * 1000)} m`
+                                              : `${item.distanceKm.toFixed(2)} km`}
+                                          </span>
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ol>
+                                )}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
-                    <p className="analysis-origin">
-                      {origin ? (
-                        <>
-                          {origin.label}{" "}
-                          <span>
-                            {origin.point[1].toFixed(5)},{" "}
-                            {origin.point[0].toFixed(5)}
-                          </span>
-                        </>
-                      ) : (
-                        "Search a place, use the location button, or pick a point on the map."
-                      )}
-                    </p>
+                  ) : (
                     <button
                       type="button"
-                      className={`analysis-pick${pickingOrigin ? " on" : ""}`}
-                      onClick={() => setPickingOrigin((value) => !value)}
+                      className="analysis-show"
+                      onClick={() => setToolsOpen(true)}
+                      title="Show nearest, segment, and compare"
                     >
-                      {pickingOrigin
-                        ? "Click the map… (cancel)"
-                        : "Pick point on map"}
+                      Show tools
                     </button>
-                    <label className="analysis-radius">
-                      <span>Distance</span>
-                      <input
-                        type="range"
-                        min="50"
-                        max="10000"
-                        step="50"
-                        value={radiusM}
-                        onChange={(event) => {
-                          setRadiusM(Number(event.target.value));
-                          setOrigin((current) =>
-                            current?.wide
-                              ? { ...current, wide: false }
-                              : current,
-                          );
-                        }}
-                      />
-                      <input
-                        type="number"
-                        min="10"
-                        max="50000"
-                        step="10"
-                        value={radiusM}
-                        onChange={(event) => {
-                          setRadiusM(
-                            Math.max(10, Number(event.target.value) || 10),
-                          );
-                          setOrigin((current) =>
-                            current?.wide
-                              ? { ...current, wide: false }
-                              : current,
-                          );
-                        }}
-                      />
-                      <em>m</em>
-                    </label>
-                    {origin && (
-                      <div className="analysis-results">
-                        {nearest.loading && (
-                          <em>Analysing roads within {radiusM} m…</em>
-                        )}
-                        {nearest.error && (
-                          <em className="error">{nearest.error}</em>
-                        )}
-                        {!nearest.loading &&
-                          !nearest.error &&
-                          nearest.results.length === 0 && (
-                            <em>
-                              No road within {radiusM} m. Increase the distance.
-                            </em>
-                          )}
-                        {!nearest.loading && nearest.results.length > 0 && (
-                          <ol>
-                            {nearest.results.map((item, index) => (
-                              <li key={item.id}>
-                                <button
-                                  type="button"
-                                  className={
-                                    item.id === routeId ? "active" : ""
-                                  }
-                                  onClick={() => openNearest(item)}
-                                  title="Open this route in the chart"
-                                >
-                                  <span
-                                    className={
-                                      index === 0 ? "rank first" : "rank"
-                                    }
-                                  >
-                                    {index + 1}
-                                  </span>
-                                  <span className="road">
-                                    {item.id}
-                                    {item.code ? ` · ${item.code}` : ""}
-                                  </span>
-                                  <span className="dist">
-                                    {item.distanceKm < 1
-                                      ? `${Math.round(item.distanceKm * 1000)} m`
-                                      : `${item.distanceKm.toFixed(2)} km`}
-                                  </span>
-                                </button>
-                              </li>
-                            ))}
-                          </ol>
-                        )}
-                      </div>
-                    )}
-                  </>
+                  ),
+                  panelHost,
                 )}
-              </div>,
-              panelHost,
-            )}
-            {chartPage && <div className="cursor-card">
-              <strong>
-                {cursor
-                  ? `${cursor.measure.toFixed(2)} km`
-                  : "Hover the amber route"}
-              </strong>
-              {route && (
-                <span>
-                  {route.id} · {route.trajectory}
-                </span>
-              )}
-              {grouped.length === 0 && (
-                <em>
-                  Features under the cursor appear here, grouped the same way as
-                  the chart.
-                </em>
-              )}
-              {grouped.map(([group, items]) => (
-                <div key={group}>
-                  <b>{groupLabel(group)}</b>
-                  <ul>
-                    {items.map((item) => (
-                      <li key={item.id} className="hover-item">
-                        <div className="hover-title">
-                          <svg width="12" height="12" viewBox="0 0 12 12">
-                            <ChartSymbol
-                              shape={item.kind === "span" ? "bar" : item.shape}
-                              color={item.color}
-                              x={6}
-                              y={6}
-                              size={0.65}
-                            />
-                          </svg>
-                          <span>
-                            {item.title}: <strong>{item.name}</strong>
-                          </span>
-                        </div>
-                        <div className="hover-km">
-                          {item.kind === "span"
-                            ? `${item.from.toFixed(2)} – ${item.to.toFixed(2)} km`
-                            : `${item.measure.toFixed(3)} km`}
-                        </div>
-                        {item.kind !== "span" && item.details?.length > 0 && (
-                          <dl className="hover-details">
-                            {item.details
-                              .filter(([label]) => !/^measure$/i.test(label))
-                              .slice(0, 5)
-                              .map(([label, value]) => (
-                                <div key={label}>
-                                  <dt>{label}</dt>
-                                  <dd>{value}</dd>
-                                </div>
+              {chartPage && (
+                <div className="cursor-card">
+                  <strong>
+                    {cursor
+                      ? `${cursor.measure.toFixed(2)} km`
+                      : "Hover the selected route"}
+                  </strong>
+                  {route && (
+                    <span>
+                      {route.id} · {route.trajectory}
+                    </span>
+                  )}
+                  {grouped.length === 0 && (!route || cursor) && (
+                    <em>
+                      {route
+                        ? "No turned-on layers at this point."
+                        : "Features under the cursor appear here, grouped the same way as the chart."}
+                    </em>
+                  )}
+                  {route &&
+                    !cursor &&
+                    (routeLayerSummary.length ? (
+                      <>
+                        <em>
+                          Turned-on layers on this route. Hover for details.
+                        </em>
+                        {routeLayerSummary.map(([group, layers]) => (
+                          <div key={group}>
+                            <b>{groupLabel(group)}</b>
+                            <ul>
+                              {layers.map((layer) => (
+                                <li
+                                  key={layer.id}
+                                  className="hover-item hover-summary"
+                                >
+                                  <div className="hover-title">
+                                    <svg
+                                      width="12"
+                                      height="12"
+                                      viewBox="0 0 12 12"
+                                    >
+                                      <ChartSymbol
+                                        shape={
+                                          layer.kind === "span"
+                                            ? "bar"
+                                            : layer.shape
+                                        }
+                                        color={layer.color}
+                                        x={6}
+                                        y={6}
+                                        size={0.65}
+                                      />
+                                    </svg>
+                                    <span>{layer.title}</span>
+                                  </div>
+                                  <div className="hover-km">
+                                    {layer.kind === "span"
+                                      ? `${layer.count} · ${layer.km.toFixed(2)} km`
+                                      : layer.count}
+                                  </div>
+                                </li>
                               ))}
-                          </dl>
-                        )}
-                      </li>
+                            </ul>
+                          </div>
+                        ))}
+                      </>
+                    ) : (
+                      <em>
+                        {routeLoading
+                          ? "Loading route layers…"
+                          : "No turned-on layers have data on this route."}
+                      </em>
                     ))}
-                  </ul>
+                  {grouped.map(([group, items]) => (
+                    <div key={group}>
+                      <b>{groupLabel(group)}</b>
+                      <ul>
+                        {items.map((item) => (
+                          <li key={item.id} className="hover-item">
+                            <div className="hover-title">
+                              <svg width="12" height="12" viewBox="0 0 12 12">
+                                <ChartSymbol
+                                  shape={
+                                    item.kind === "span" ? "bar" : item.shape
+                                  }
+                                  color={item.color}
+                                  x={6}
+                                  y={6}
+                                  size={0.65}
+                                />
+                              </svg>
+                              <span>
+                                {item.title}: <strong>{item.name}</strong>
+                              </span>
+                            </div>
+                            <div className="hover-km">
+                              {item.kind === "span"
+                                ? `${item.from.toFixed(2)} – ${item.to.toFixed(2)} km`
+                                : `${item.measure.toFixed(3)} km`}
+                            </div>
+                            {item.kind !== "span" &&
+                              item.details?.length > 0 && (
+                                <dl className="hover-details">
+                                  {item.details
+                                    .filter(
+                                      ([label]) => !/^measure$/i.test(label),
+                                    )
+                                    .slice(0, 5)
+                                    .map(([label, value]) => (
+                                      <div key={label}>
+                                        <dt>{label}</dt>
+                                        <dd>{value}</dd>
+                                      </div>
+                                    ))}
+                                </dl>
+                              )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>}
-          </section>
-          {chartPage && <>
-          <div
-            className="chart-splitter"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="Resize chart"
-            tabIndex={0}
-            onPointerDown={startResize}
-            onDoubleClick={() => setChartH(clampChart(CHART_DEFAULT))}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowUp") {
-                event.preventDefault();
-                setChartH((height) => clampChart(height + 24));
-              }
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                setChartH((height) => clampChart(height - 24));
-              }
-            }}
-            title="Drag to resize the chart · double-click to reset"
-          >
-            <span className="grip" />
-            <div
-              className="splitter-buttons"
-              onPointerDown={(event) => event.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => nudgeChart(1)}
-                aria-label="Move chart up"
-                title="Move chart up (taller)"
-              >
-                ▲
-              </button>
-              <button
-                type="button"
-                onClick={() => nudgeChart(-1)}
-                aria-label="Move chart down"
-                title="Move chart down (shorter)"
-              >
-                ▼
-              </button>
-              <button
-                type="button"
-                onClick={() => fitChart(1)}
-                aria-label="Fit chart to its rows"
-                title="Fit chart to show every row"
-              >
-                ⤢
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartH(clampChart(Infinity))}
-                aria-label="Maximise chart"
-                title="Chart to full height"
-              >
-                ⤒
-              </button>
-              <button
-                type="button"
-                onClick={() => setChartH(CHART_MIN)}
-                aria-label="Minimise chart"
-                title="Collapse chart"
-              >
-                ⤓
-              </button>
-            </div>
-          </div>
-          <section className="chart-pane" ref={paneRef}>
-            <div className="station-bar">
-              <button
-                type="button"
-                onClick={() => stepRoute(-1)}
-                aria-label="Previous route"
-              >
-                Prev route
-              </button>
-              <label>
-                Route
-                <RoutePicker
-                  catalog={catalog}
-                  value={routeId}
-                  emptyLabel="All routes"
-                  placeholder="Search route id…"
-                  onChange={(id) => {
-                    setRouteId(id);
-                    setActiveId(null);
-                    setActiveEvent(null);
-                    setFollow(true);
+              )}
+            </section>
+            {chartPage && (
+              <>
+                <div
+                  className="chart-splitter"
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Resize chart"
+                  tabIndex={0}
+                  onPointerDown={startResize}
+                  onDoubleClick={() => setChartH(clampChart(CHART_DEFAULT))}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setChartH((height) => clampChart(height + 24));
+                    }
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setChartH((height) => clampChart(height - 24));
+                    }
                   }}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => stepRoute(1)}
-                aria-label="Next route"
-              >
-                Next route
-              </button>
-              <button
-                type="button"
-                onClick={() => shiftWindow(-1)}
-                aria-label="Pan station window back"
-              >
-                ‹
-              </button>
-              <label>
-                From measure
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  value={windowDraft[0]}
-                  onFocus={() => {
-                    windowFocus.current = 0;
-                  }}
-                  onChange={(event) => onWindowDraft(0, event.target.value)}
-                  onBlur={(event) => onWindowBlur(0, event.target.value)}
-                />
-              </label>
-              <label>
-                To measure
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  value={windowDraft[1]}
-                  onFocus={() => {
-                    windowFocus.current = 1;
-                  }}
-                  onChange={(event) => onWindowDraft(1, event.target.value)}
-                  onBlur={(event) => onWindowBlur(1, event.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => shiftWindow(1)}
-                aria-label="Pan station window forward"
-              >
-                ›
-              </button>
-              <button
-                type="button"
-                disabled={!route}
-                onClick={() => {
-                  setFollow(false);
-                  commitSegment(windowKm[0], windowKm[1]);
-                }}
-                className="analysis-button"
-              >
-                Analyse segment
-              </button>
-              <span className="status">
+                  title="Drag to resize the chart · double-click to reset"
+                >
+                  <span className="grip" />
+                  <div
+                    className="splitter-buttons"
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => nudgeChart(1)}
+                      aria-label="Move chart up"
+                      title="Move chart up (taller)"
+                    >
+                      ▲
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nudgeChart(-1)}
+                      aria-label="Move chart down"
+                      title="Move chart down (shorter)"
+                    >
+                      ▼
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fitChart(1)}
+                      aria-label="Fit chart to its rows"
+                      title="Fit chart to show every row"
+                    >
+                      ⤢
+                    </button>
+                  </div>
+                </div>
+                <section className="chart-pane" ref={paneRef}>
+                  <PaneControls
+                    enlarged={focusPane === "chart"}
+                    onToggle={() =>
+                      setFocusPane(focusPane === "chart" ? "split" : "chart")
+                    }
+                  />
+                  <div className="station-bar">
+                    <button
+                      type="button"
+                      onClick={() => stepRoute(-1)}
+                      aria-label="Previous route"
+                    >
+                      Prev route
+                    </button>
+                    {/* <label>
+                Route */}
+                    <RoutePicker
+                      catalog={catalog}
+                      value={routeId}
+                      emptyLabel="All routes"
+                      placeholder="Search route id…"
+                      onChange={(id) => {
+                        setRouteId(id);
+                        setActiveId(null);
+                        setActiveEvent(null);
+                        setFollow(true);
+                      }}
+                    />
+                    {/* </label> */}
+                    <button
+                      type="button"
+                      onClick={() => stepRoute(1)}
+                      aria-label="Next route"
+                    >
+                      Next route
+                    </button>
+                    {routeId && (
+                      <button
+                        type="button"
+                        className="route-cancel"
+                        onClick={clearRoute}
+                        title="Clear this route and pick another"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => shiftWindow(-1)}
+                      aria-label="Pan station window back"
+                    >
+                      ‹
+                    </button>
+                    {/* <label>
+                From measure */}
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      value={windowDraft[0]}
+                      onFocus={() => {
+                        windowFocus.current = 0;
+                      }}
+                      onChange={(event) => onWindowDraft(0, event.target.value)}
+                      onBlur={(event) => onWindowBlur(0, event.target.value)}
+                    />
+                    {/* </label> */}
+                    <span>
+                      <assetIcons.BsDash />
+                    </span>
+                    {/* <label>
+                To measure */}
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      value={windowDraft[1]}
+                      onFocus={() => {
+                        windowFocus.current = 1;
+                      }}
+                      onChange={(event) => onWindowDraft(1, event.target.value)}
+                      onBlur={(event) => onWindowBlur(1, event.target.value)}
+                    />
+                    {/* </label> */}
+                    <button
+                      type="button"
+                      onClick={() => shiftWindow(1)}
+                      aria-label="Pan station window forward"
+                    >
+                      ›
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!route}
+                      onClick={() => {
+                        setFollow(false);
+                        commitSegment(windowKm[0], windowKm[1]);
+                      }}
+                      className="analysis-button"
+                    >
+                      Analyse segment
+                    </button>
+                    {/* <span className="status">
                 {status ||
                   (route
                     ? `${route.lengthKm.toFixed(1)} km · ${events.length} located features`
                     : "")}
-              </span>
-            </div>
-            {route && (
-              <div
-                className={compareShown ? "charts-parallel" : "charts-single"}
-              >
-                <div className="chart-col">
-                  {compareShown && (
-                    <div className="compare-chart-head a">
-                      <i className="swatch a" />
-                      <b>Route A · {route.id}</b>
-                      <span>
-                        {route.lengthKm.toFixed(1)} km · {events.length}{" "}
-                        features
-                      </span>
-                      <label
-                        className="check link-toggle"
-                        title="Keep both charts on the same km window and cursor"
-                      >
+              </span> */}
+                  </div>
+                  <span className="chart-display-title">Layers</span>
+                  <div className="chart-display">
+                    {/* {GROUPS.filter((group) => group.id === "POI" || group.id === "ATT").map((group) => {
+                const ids = LRS_LAYER_DEFS.filter((layer) => layer.group === group.id && layer.chart !== false).map((layer) => layer.id);
+                const shown = ids.some((id) => !hiddenLayerIds.includes(id));
+                return (
+                  <label key={group.id}>
+                    <input
+                      type="checkbox"
+                      checked={shown}
+                      onChange={() => setHiddenLayerIds((current) => (
+                        shown ? [...new Set([...current, ...ids])] : current.filter((id) => !ids.includes(id))
+                      ))}
+                    />
+                    {group.label}
+                  </label>
+                );
+              })} */}
+                    {LRS_LAYER_DEFS.filter(
+                      (layer) => layer.chart !== false,
+                    ).map((layer) => (
+                      <label key={layer.id}>
                         <input
                           type="checkbox"
-                          checked={linkCompare}
-                          onChange={(event) =>
-                            setLinkCompare(event.target.checked)
+                          checked={!hiddenLayerIds.includes(layer.id)}
+                          onChange={() =>
+                            setHiddenLayerIds((current) =>
+                              current.includes(layer.id)
+                                ? current.filter((id) => id !== layer.id)
+                                : [...current, layer.id],
+                            )
                           }
                         />
-                        Link km
+                        <i style={{ background: layer.swatch }} />
+                        {layer.title}
                       </label>
+                    ))}
+                  </div>
+
+                  {route && (
+                    <div
+                      className={
+                        compareShown ? "charts-parallel" : "charts-single"
+                      }
+                    >
+                      <div className="chart-col">
+                        {compareShown && (
+                          <div className="compare-chart-head a">
+                            <i className="swatch a" />
+                            <b>Route A · {route.id}</b>
+                            <span>
+                              {route.lengthKm.toFixed(1)} km · {events.length}{" "}
+                              features
+                            </span>
+                            <label
+                              className="check link-toggle"
+                              title="Keep both charts on the same km window and cursor"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={linkCompare}
+                                onChange={(event) =>
+                                  setLinkCompare(event.target.checked)
+                                }
+                              />
+                              Link km
+                            </label>
+                          </div>
+                        )}
+                        <StripChart
+                          fill
+                          hiddenLayerIds={hiddenLayerIds}
+                          events={events}
+                          projects={routeProjects}
+                          route={route}
+                          windowKm={windowKm}
+                          cursor={cursor}
+                          segment={segment}
+                          segmentStart={segmentStart}
+                          selectingSegment={selectingSegment}
+                          onSegment={commitSegment}
+                          onSegmentPoint={onSegmentPoint}
+                          onWindow={(start, end) => {
+                            const span = end - start;
+                            const from = Math.max(
+                              0,
+                              Math.min((route.lengthKm || span) - span, start),
+                            );
+                            setWindowKm([from, from + span]);
+                          }}
+                          onHoverMeasure={(measure) => {
+                            const clamped = Math.max(
+                              0,
+                              Math.min(route.lengthKm, measure),
+                            );
+                            setCursor({ measure: clamped, source: "chart" });
+                          }}
+                          activeEventId={activeEvent?.id}
+                          attachedIds={(activeProject?.attached || []).map(
+                            (item) => item.id,
+                          )}
+                          onSelectEvent={focusEvent}
+                          onPickProject={(project) => setActiveId(project.id)}
+                        />
+                      </div>
+                      {compareShown && (
+                        <div className="chart-col compare-chart">
+                          <div className="compare-chart-head">
+                            <i className="swatch b" />
+                            <b>Route B · {compareShown.route.id}</b>
+                            <span>
+                              {compareShown.route.lengthKm.toFixed(1)} km ·{" "}
+                              {compareShown.events.length} features
+                            </span>
+                            <button
+                              type="button"
+                              className="link"
+                              onClick={() => {
+                                setCompare(null);
+                                setCompareCursor(null);
+                                setCompareEvent(null);
+                              }}
+                            >
+                              Close
+                            </button>
+                          </div>
+                          <StripChart
+                            fill
+                            hiddenLayerIds={hiddenLayerIds}
+                            events={compareShown.events}
+                            projects={NO_PROJECTS}
+                            route={compareShown.route}
+                            windowKm={compareWindow}
+                            cursor={compareCursor}
+                            activeEventId={compareEvent?.id}
+                            attachedIds={NO_PROJECTS}
+                            onWindow={onCompareWindow}
+                            onHoverMeasure={onCompareHover}
+                            onSelectEvent={focusCompareEvent}
+                            onPickProject={noop}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
-                  <StripChart
-                    fill
-                    events={events}
-                    projects={routeProjects}
-                    route={route}
-                    windowKm={windowKm}
-                    cursor={cursor}
-                    segment={segment}
-                    segmentStart={segmentStart}
-                    selectingSegment={selectingSegment}
-                    onSegment={commitSegment}
-                    onSegmentPoint={onSegmentPoint}
-                    onWindow={(start, end) => {
-                      const span = end - start;
-                      const from = Math.max(
-                        0,
-                        Math.min((route.lengthKm || span) - span, start),
-                      );
-                      setWindowKm([from, from + span]);
-                    }}
-                    onHoverMeasure={(measure) => {
-                      const clamped = Math.max(
-                        0,
-                        Math.min(route.lengthKm, measure),
-                      );
-                      setCursor({ measure: clamped, source: "chart" });
-                    }}
-                    activeEventId={activeEvent?.id}
-                    attachedIds={(activeProject?.attached || []).map(
-                      (item) => item.id,
-                    )}
-                    onSelectEvent={focusEvent}
-                    onPickProject={(project) => setActiveId(project.id)}
-                  />
+                </section>
+              </>
+            )}
+          </main>
+          {chartPage && (
+            <aside className="summary-rail">
+              <article className="summary-card route-card">
+                <header>
+                  <span>Route information</span>
+                  {routeId && (
+                    <button
+                      type="button"
+                      className="route-cancel"
+                      onClick={clearRoute}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </header>
+                <dl>
+                  <div>
+                    <dt>Route ID</dt>
+                    <dd>{routeSummary.id || routeId || "—"}</dd>
+                  </div>
+                  <div>
+                    <dt>Road name</dt>
+                    <dd>
+                      {routeLoading
+                        ? "Loading…"
+                        : routeSummary.name || "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Classification</dt>
+                    <dd>
+                      {routeLoading
+                        ? "…"
+                        : routeSummary.classification || "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Length</dt>
+                    <dd>
+                      {routeLoading
+                        ? "…"
+                        : Number.isFinite(routeSummary.length)
+                          ? `${routeSummary.length.toFixed(2)} km`
+                          : "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Surface</dt>
+                    <dd>
+                      {routeLoading ? "…" : routeSummary.surface || "—"}
+                    </dd>
+                  </div>
+                </dl>
+                <div className="route-assets">
+                  <b>Assets on route</b>
+                  {routeLoading && <p>Loading assets…</p>}
+                  {!routeLoading && !route && (
+                    <p>Click a road on the map to load it.</p>
+                  )}
+                  {!routeLoading && route && routeAssets.length === 0 && (
+                    <p>No assets on this route.</p>
+                  )}
+                  {routeAssets.length > 0 && (
+                    <ul>
+                      {routeAssets.map((item) => {
+                        const open = openAssetId === item.id;
+                        const summary =
+                          item.kind === "span"
+                            ? `${item.count} · ${item.km.toFixed(2)} km`
+                            : item.count;
+                        return (
+                          <li key={item.id}>
+                            {item.kind === "span" ? (
+                              <button
+                                type="button"
+                                className="asset-line"
+                                aria-expanded={open}
+                                onClick={() => {
+                                  setOpenAssetId(open ? null : item.id);
+                                  setOpenTypeKey("");
+                                }}
+                              >
+                                <span>
+                                  <i className="caret">{open ? "▾" : "▸"}</i>
+                                  {item.title}
+                                </span>
+                                <em>{summary}</em>
+                              </button>
+                            ) : (
+                              <div className="asset-line">
+                                <span>{item.title}</span>
+                                <em>{summary}</em>
+                              </div>
+                            )}
+                            {open && (
+                              <ul className="asset-types">
+                                {item.types.map((type) => {
+                                  const key = `${item.id}:${type.name}`;
+                                  const typeOpen = openTypeKey === key;
+                                  return (
+                                    <li key={key}>
+                                      <button
+                                        type="button"
+                                        className="type-line"
+                                        aria-expanded={typeOpen}
+                                        onClick={() =>
+                                          setOpenTypeKey(typeOpen ? "" : key)
+                                        }
+                                      >
+                                        <i
+                                          className="swatch"
+                                          style={{ background: type.color }}
+                                        />
+                                        <span>{type.name}</span>
+                                        <em>
+                                          {type.count} · {type.km.toFixed(2)} km
+                                        </em>
+                                      </button>
+                                      {typeOpen && (
+                                        <ul className="asset-segments">
+                                          {type.segments.map((segment) => (
+                                            <li key={segment.id}>
+                                              <button
+                                                type="button"
+                                                className={`segment-line${activeEvent?.id === segment.id ? " on" : ""}`}
+                                                onClick={() =>
+                                                  focusEvent(segment)
+                                                }
+                                              >
+                                                <span>
+                                                  {segment.from.toFixed(2)} –{" "}
+                                                  {segment.to.toFixed(2)} km
+                                                </span>
+                                                <em>
+                                                  {Math.max(
+                                                    0,
+                                                    segment.to - segment.from,
+                                                  ).toFixed(2)}{" "}
+                                                  km
+                                                </em>
+                                              </button>
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
-                {compareShown && (
-                  <div className="chart-col compare-chart">
-                    <div className="compare-chart-head">
-                      <i className="swatch b" />
-                      <b>Route B · {compareShown.route.id}</b>
-                      <span>
-                        {compareShown.route.lengthKm.toFixed(1)} km ·{" "}
-                        {compareShown.events.length} features
-                      </span>
+              </article>
+              <article className="summary-card event-card">
+                <header>
+                  <span>Selected event</span>
+                  {activeEvent && (
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 16 16"
+                      aria-hidden="true"
+                    >
+                      <ChartSymbol
+                        shape={
+                          activeEvent.kind === "span"
+                            ? "bar"
+                            : activeEvent.shape
+                        }
+                        color={activeEvent.color}
+                        x={8}
+                        y={8}
+                        size={0.8}
+                      />
+                    </svg>
+                  )}
+                </header>
+                {activeEvent ? (
+                  <>
+                    <strong>{activeEvent.title}</strong>
+                    <em>{activeEvent.name}</em>
+                    <dl>
+                      <div>
+                        <dt>Measure</dt>
+                        <dd>
+                          {activeEvent.kind === "span"
+                            ? `${activeEvent.from.toFixed(2)} – ${activeEvent.to.toFixed(2)} km`
+                            : `${activeEvent.measure.toFixed(3)} km`}
+                        </dd>
+                      </div>
+                      {(activeEvent.details || [])
+                        .slice(0, 10)
+                        .map(([label, value]) => (
+                          <div key={label}>
+                            <dt>{label}</dt>
+                            <dd>{value}</dd>
+                          </div>
+                        ))}
+                    </dl>
+                    <div className="summary-actions">
                       <button
                         type="button"
-                        className="link"
-                        onClick={() => {
-                          setCompare(null);
-                          setCompareCursor(null);
-                          setCompareEvent(null);
-                        }}
+                        onClick={() => focusEvent(activeEvent)}
                       >
-                        Close
+                        Open in map
                       </button>
+                      {/* {!LRS_LAYER_DEFS.find((layer) => layer.id === activeEvent.layerId)?.readOnly && (
+                      <button type="button" onClick={() => setViewMode("edit")}>Edit</button>
+                    )} */}
                     </div>
-                    <StripChart
-                      fill
-                      events={compareShown.events}
-                      projects={NO_PROJECTS}
-                      route={compareShown.route}
-                      windowKm={compareWindow}
-                      cursor={compareCursor}
-                      activeEventId={compareEvent?.id}
-                      attachedIds={NO_PROJECTS}
-                      onWindow={onCompareWindow}
-                      onHoverMeasure={onCompareHover}
-                      onSelectEvent={focusCompareEvent}
-                      onPickProject={noop}
-                    />
-                  </div>
+                  </>
+                ) : (
+                  <p>Click a symbol on the chart or the map to see it here.</p>
                 )}
-              </div>
-            )}
-          </section>
-          </>}
-        </main>
+              </article>
+              <article className="summary-card legend-card">
+                <header>
+                  <span>Legend</span>
+                </header>
+                <ul className="summary-legend">
+                  {LRS_LAYER_DEFS.filter((layer) => layer.chart !== false).map(
+                    (layer) => (
+                      <li key={layer.id}>
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 16 16"
+                          aria-hidden="true"
+                        >
+                          <ChartSymbol
+                            shape={layer.kind === "point" ? layer.shape : "bar"}
+                            color={layer.swatch}
+                            x={8}
+                            y={8}
+                            size={0.75}
+                          />
+                        </svg>
+                        {layer.title}
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </article>
+            </aside>
+          )}
+        </div>
       </div>
     </div>
-   </div>
   );
 }

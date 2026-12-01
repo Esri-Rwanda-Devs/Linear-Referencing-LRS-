@@ -1,14 +1,13 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
-import { GROUPS, LRS_LAYER_DEFS, VALUE_COLORS } from "../../../config";
-import { segmentAccidents } from "../../mapping/services/lrsService";
+import { ACCIDENT_WINDOW_LABEL, GROUPS, LRS_LAYER_DEFS, VALUE_COLORS } from "../../../config";
+import { ACCIDENT_LAYER, routeHotspots, segmentAccidents } from "../../mapping/services/lrsService";
+import { iconUrl } from "../../mapping/icons";
 
-const ROW_H = 20;
+const ROW_H = 28;
 const AXIS_H = 24;
 const CHAR_W = 4.4;
 
-const ROWS = [];
 function rowsFor() {
-  if (ROWS.length) return ROWS;
   const rows = [];
   GROUPS.forEach((group) => {
     const layers = LRS_LAYER_DEFS.filter((layer) => layer.group === group.id && layer.chart !== false);
@@ -20,11 +19,28 @@ function rowsFor() {
     ordered.forEach((layer) => rows.push({ type: "layer", group: group.id, title: layer.title, color: layer.swatch, shape: layer.kind === "point" ? layer.shape : "bar", layerId: layer.id, route: Boolean(layer.route), kind: layer.kind }));
     if (group.id === "PLN") rows.push({ type: "layer", group: "PLN", title: "Projects", color: group.color, shape: "bar" });
   });
-  ROWS.push(...rows);
-  return ROWS;
+  return rows;
+}
+
+function visibleRows(hiddenLayerIds) {
+  const hidden = new Set(hiddenLayerIds || []);
+  const rows = rowsFor().filter((row) => row.type !== "layer" || row.layerId == null || !hidden.has(row.layerId));
+  return rows.filter((row, index) => {
+    if (row.type !== "group") return true;
+    for (let cursor = index + 1; cursor < rows.length; cursor += 1) {
+      if (rows[cursor].type === "group") return false;
+      if (rows[cursor].group === row.id) return true;
+    }
+    return false;
+  });
 }
 
 export function ChartSymbol({ shape, color, x, y, size = 1 }) {
+  const href = iconUrl(shape, color);
+  if (href) {
+    const box = 16 * size;
+    return <image href={href} x={x - box / 2} y={y - box / 2} width={box} height={box} />;
+  }
   const s = size;
   if (shape === "triangle") return <polygon points={`${x},${y - 6 * s} ${x - 5 * s},${y + 4 * s} ${x + 5 * s},${y + 4 * s}`} fill={color} />;
   if (shape === "diamond") return <polygon points={`${x},${y - 5.5 * s} ${x + 4.5 * s},${y} ${x},${y + 5.5 * s} ${x - 4.5 * s},${y}`} fill={color} />;
@@ -44,11 +60,13 @@ const MIN_CHARS = 6;
 
 /** True for colours dark enough to need white label text. */
 function isDark(color) {
-  const hex = typeof color === "string" && /^#([0-9a-f]{6})$/i.exec(color);
+  const hex = typeof color === "string" && /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color);
   if (!hex) return false;
   const n = parseInt(hex[1], 16);
+  const alpha = hex[2] ? parseInt(hex[2], 16) / 255 : 1;
   const luminance = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  return luminance < 0.5;
+  // Translucent colours are judged as drawn over the light chart background.
+  return luminance * alpha + (1 - alpha) < 0.5;
 }
 
 /** Returns the label that fits in maxPx, or "" when it would be squeezed below a readable length. */
@@ -106,9 +124,10 @@ function valueColorsOf(bucket) {
   if (bucket.values) return bucket.values;
   const byName = new Map();
   bucket.spans.forEach((item) => {
-    const entry = byName.get(item.name) || { name: item.name, color: item.color, km: 0 };
+    const key = `${item.name}|${item.color}`;
+    const entry = byName.get(key) || { key, name: item.name, color: item.color, km: 0 };
     entry.km += Math.max(0, item.to - item.from);
-    byName.set(item.name, entry);
+    byName.set(key, entry);
   });
   bucket.values = [...byName.values()].sort((a, b) => b.km - a.km);
   return bucket.values;
@@ -130,6 +149,12 @@ function ValueLegend() {
           ))}
         </span>
       ))}
+      <span className="value-legend-group">
+        <b>{`Accidents per km (${ACCIDENT_WINDOW_LABEL})`}</b>
+        <span className="value-legend-chip"><i style={{ background: "#dc2626" }} />Above 15</span>
+        <span className="value-legend-chip"><i style={{ background: "#facc15" }} />5 to 15</span>
+        <span className="value-legend-chip"><i style={{ background: "#94a3b8" }} />Under 5 · points</span>
+      </span>
     </div>
   );
 }
@@ -194,10 +219,10 @@ function RoadSlider({ lengthKm, from, to, cursor, events, onWindow }) {
   );
 }
 
-function StripChart({ fill = false, events, projects, route, windowKm, cursor, segment, segmentStart = null, selectingSegment, onSegmentPoint, activeEventId, attachedIds, onWindow, onHoverMeasure, onSegment, onPickProject, onSelectEvent }) {
+function StripChart({ fill = false, events, projects, route, windowKm, cursor, segment, segmentStart = null, selectingSegment, onSegmentPoint, activeEventId, attachedIds, onWindow, onHoverMeasure, onSegment, onPickProject, onSelectEvent, hiddenLayerIds = [] }) {
   const [drag, setDrag] = useState(null);
   const clipId = `plot-clip-${useId().replace(/:/g, "")}`;
-  const rows = rowsFor();
+  const rows = visibleRows(hiddenLayerIds);
   const labelW = 150;
   const wrapRef = useRef(null);
   const [width, setWidth] = useState(1100);
@@ -232,7 +257,7 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
   const groupCount = rows.filter((row) => row.type === "group").length;
   const layerCount = Math.max(1, rows.length - groupCount);
   const layerH = fill && availH
-    ? Math.max(ROW_H, Math.min(40, Math.floor((availH - AXIS_H - 8 - groupCount * ROW_H) / layerCount)))
+    ? Math.max(ROW_H, Math.min(48, Math.floor((availH - AXIS_H - 8 - groupCount * ROW_H) / layerCount)))
     : ROW_H;
   const rowY = [];
   let rowBottom = AXIS_H;
@@ -242,8 +267,8 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
   });
   const height = rowBottom + 8;
   const barH = Math.round(Math.min(24, layerH * 0.7));
-  const symbolScale = Math.min(1.5, layerH / ROW_H);
-  const labelFont = Math.min(10, 8 + (layerH - ROW_H) * 0.12);
+  const pointScale = Math.max(1, Math.min(1.45, (layerH - 8) / 16));
+  const labelFont = Math.min(14, 12 + Math.max(0, layerH - ROW_H) * 0.12);
   const charW = CHAR_W * (labelFont / 7.5);
   const [from, to] = windowKm;
   const span = Math.max(0.2, to - from);
@@ -336,8 +361,8 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
         return (
           <g key={`${row.id}-g`}>
             <rect x="0" y={y + 2} width={labelW - 8} height={ROW_H - 4} rx="3" fill={row.color} />
-            <text x="8" y={y + 13.5} fill="#fff" fontSize="9.5" fontWeight="700">{row.label}</text>
-            <text x={labelW + 6} y={y + 13.5} fill="#94a3b8" fontSize="8.5">{row.hint}</text>
+            <text x="8" y={y + 18} fill="#fff" fontSize="12" fontWeight="700">{row.label}</text>
+            <text x={labelW + 6} y={y + 18} fill="#94a3b8" fontSize="11">{row.hint}</text>
           </g>
         );
       }
@@ -372,37 +397,55 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
         spans = bucket.spans.filter((item) => item.to >= from && item.from <= to);
         const startAt = firstAtOrAfter(bucket.points, from);
         const endAt = firstAtOrAfter(bucket.points, to + 1e-9);
-        points = bucket.points.slice(startAt, endAt);
+        const routeEnd = route?.lengthKm;
+        points = bucket.points.slice(startAt, endAt).filter((item) => !(routeEnd > 0) || item.measure <= routeEnd + 0.005);
       }
-      const runs = row.layerId === 5 ? separateRuns(spans) : mergeRuns(spans);
+      const runs = row.layerId === 5 || row.layerId === 14 ? separateRuns(spans) : mergeRuns(spans);
 
+      const iconPx = 16 * pointScale;
+      const minGap = iconPx + 6;
+      const laneEnd = [-Infinity, -Infinity];
       const drawn = [];
-      let lastX = -Infinity;
       points.forEach((item) => {
         const x = xOf(item.measure);
-        const special = item.id === activeEventId || attached.has(item.id);
-        if (!special && x - lastX < 3 && drawn.length) {
-          drawn[drawn.length - 1].hidden += 1;
-          return;
-        }
-        drawn.push({ item, x, hidden: 0 });
-        lastX = x;
+        const lane = x - laneEnd[0] >= minGap || x - laneEnd[0] >= x - laneEnd[1] ? 0 : 1;
+        laneEnd[lane] = x;
+        drawn.push({ item, x, lane, hidden: 0 });
       });
+
+      const hotspots = row.layerId === ACCIDENT_LAYER
+        ? routeHotspots((byLayer.get(row.layerId) || { points: [] }).points, route?.lengthKm).spans.filter((span) => span.to >= from && span.from <= to)
+        : [];
 
       let labelEnd = -Infinity;
       return (
         <g key={`${row.group}-${row.title}`}>
           {row.kind === "line" && !row.route && valueColorsOf(byLayer.get(row.layerId)).length > 0
             ? valueColorsOf(byLayer.get(row.layerId)).slice(0, 4).map((value, chip) => (
-              <rect key={value.name} x={7 + chip * 3.5} y={yMid - 4} width="3.5" height="8" fill={value.color} />
+              <rect key={value.key || value.name} x={7 + chip * 3.5} y={yMid - 4} width="3.5" height="8" fill={value.color} />
             ))
-            : <ChartSymbol shape={row.shape} color={row.color} x={14} y={yMid} size={0.75} />}
-          <text x="24" y={yMid + 3.5} fill="#334155" fontSize="9.5">{row.title}</text>
-          <line x1={labelW} x2={right} y1={yMid} y2={yMid} stroke="#e2e8f0" />
+            : <ChartSymbol shape={row.shape} color={row.color} x={14} y={yMid} size={1} />}
+          <text x="28" y={yMid + 4} fill="var(--chart-label)" fontSize="12.5">{row.title}</text>
+          <line x1={labelW} x2={right} y1={yMid} y2={yMid} stroke="var(--chart-grid)" />
           <g clipPath={`url(#${clipId})`}>
-            {row.layerId === 5 && (
-              <rect x={labelW} y={y + 1} width={Math.max(0, right - labelW)} height={Math.max(4, layerH - 2)} fill={VALUE_COLORS[5].colors[0]} />
+            {row.layerId === 14 && (
+              <rect x={labelW} y={y + 1} width={Math.max(0, right - labelW)} height={Math.max(4, layerH - 2)} fill={VALUE_COLORS[14].colors[0]} />
             )}
+            {hotspots.map((span) => {
+              const x1 = clampX(xOf(span.from));
+              const x2 = clampX(xOf(span.to));
+              const text = fitText(`${span.count} accidents`, x2 - x1 - 8, charW * 0.85);
+              return (
+                <g key={`hot-${span.bin}`} pointerEvents="none">
+                  <rect x={x1} y={y + 1} width={Math.max(1.5, x2 - x1)} height={Math.max(4, layerH - 2)} fill={span.color} opacity={span.level === "high" ? 0.55 : 0.6} />
+                  <rect x={x1} y={y + layerH - 5} width={Math.max(1.5, x2 - x1)} height="4" fill={span.color} />
+                  {text && (
+                    <text x={x2 - 4} y={y + 10} textAnchor="end" fontSize={labelFont * 0.8} fontWeight="700" fill={span.level === "high" ? "#7f1d1d" : "#713f12"}
+                      stroke="var(--chart-halo)" strokeWidth="2.5" strokeLinejoin="round" paintOrder="stroke">{text}</text>
+                  )}
+                </g>
+              );
+            })}
             {runs.map((run, runIndex) => {
               const x1 = clampX(xOf(run.from));
               const x2 = clampX(xOf(run.to));
@@ -427,26 +470,27 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
                 <text key={`t-${runIndex}`} x={start} y={yMid + labelFont * 0.36} fontSize={labelFont} fontWeight="600" fill={dark ? "#ffffff" : "#111827"} pointerEvents="none">{text}</text>
               );
             })}
-            {drawn.map(({ item, x, hidden }, drawIndex) => {
+            {drawn.map(({ item, x, lane }, drawIndex) => {
               const active = item.id === activeEventId;
               const isAttached = attached.has(item.id);
+              const yPoint = yMid + (lane === 0 ? 0 : Math.min(9, layerH * 0.24));
               const next = drawn[drawIndex + 1];
-              const room = Math.min(90, (next ? next.x : right) - x - 12);
+              const room = Math.min(140, (next ? next.x : right) - x - iconPx);
               let label = null;
-              if (!hidden && x > labelEnd + 10 && room > 0) {
+              if (x > labelEnd + 8 && room > 0) {
                 const text = fitText(item.name, room, charW);
                 if (text) {
-                  label = <text x={x + 5 + 3 * symbolScale} y={yMid + labelFont * 0.33} fontSize={labelFont - 0.5} fill="#334155" pointerEvents="none"
-                    stroke="rgba(248,250,252,0.9)" strokeWidth="2" paintOrder="stroke">{text}</text>;
-                  labelEnd = x + 5 + 3 * symbolScale + text.length * charW;
+                  label = <text x={x + iconPx * 0.55} y={yPoint + labelFont * 0.35} fontSize={labelFont} fontWeight="600" fill="var(--chart-label)" pointerEvents="none"
+                    stroke="var(--chart-halo)" strokeWidth="3" strokeLinejoin="round" paintOrder="stroke">{text}</text>;
+                  labelEnd = x + iconPx * 0.55 + text.length * charW;
                 }
               }
               return (
                 <g key={item.id} style={{ cursor: "pointer" }} onClick={pick(item)}>
-                  <title>{tooltip(item, `${item.measure.toFixed(3)} km${hidden ? ` · +${hidden} more here, zoom in to separate` : ""}`)}</title>
-                  {isAttached && <circle cx={x} cy={yMid} r="6" fill="none" stroke="#be185d" strokeWidth="1.5" />}
-                  {active && <circle cx={x} cy={yMid} r="6" fill="none" stroke="#facc15" strokeWidth="2" />}
-                  <ChartSymbol shape={item.shape} color={item.color} x={x} y={yMid} size={(hidden ? 0.72 : 0.6) * symbolScale} />
+                  <title>{tooltip(item, `${item.measure.toFixed(3)} km`)}</title>
+                  {isAttached && <circle cx={x} cy={yPoint} r="8" fill="none" stroke="#be185d" strokeWidth="1.5" />}
+                  {active && <circle cx={x} cy={yPoint} r="8" fill="none" stroke="#facc15" strokeWidth="2" />}
+                  <ChartSymbol shape={item.shape} color={item.color} x={x} y={yPoint} size={pointScale} />
                   {label}
                 </g>
               );
@@ -496,11 +540,11 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
             <rect x={labelW} y="0" width={right - labelW} height={height} />
           </clipPath>
         </defs>
-        <rect x="0" y="0" width={width} height={height} fill="#f8fafc" />
+        <rect x="0" y="0" width={width} height={height} fill="var(--chart-bg)" />
         {ticks.map((tick) => (
           <g key={tick}>
-            <line x1={xOf(tick)} x2={xOf(tick)} y1={AXIS_H - 4} y2={height - 4} stroke="#e2e8f0" />
-            <text x={xOf(tick)} y="16" textAnchor="middle" fontSize="9" fill="#64748b">{step < 1 ? tick.toFixed(1) : tick.toFixed(0)}</text>
+            <line x1={xOf(tick)} x2={xOf(tick)} y1={AXIS_H - 4} y2={height - 4} stroke="var(--chart-grid)" />
+            <text x={xOf(tick)} y="16" textAnchor="middle" fontSize="9" fill="var(--chart-muted)">{step < 1 ? tick.toFixed(1) : tick.toFixed(0)}</text>
           </g>
         ))}
         {rowsSvg}
@@ -522,7 +566,7 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
               <line x1={x1} x2={x1} y1={AXIS_H - 4} y2={height - 4} stroke={tone.stroke} strokeWidth="1.2" strokeDasharray="3 2" />
               <line x1={x2} x2={x2} y1={AXIS_H - 4} y2={height - 4} stroke={tone.stroke} strokeWidth="1.2" strokeDasharray="3 2" />
               <text x={(x1 + x2) / 2} y={AXIS_H + 2} textAnchor="middle" fontSize="8" fontWeight="700" fill={tone.text}
-                stroke="rgba(255,255,255,0.9)" strokeWidth="2" paintOrder="stroke">
+                stroke="var(--chart-halo)" strokeWidth="2.5" strokeLinejoin="round" paintOrder="stroke">
                 {`${band.from.toFixed(2)} – ${band.to.toFixed(2)} km (${(band.to - band.from).toFixed(2)} km)${note}`}
               </text>
             </g>
@@ -531,7 +575,7 @@ function StripChart({ fill = false, events, projects, route, windowKm, cursor, s
         {segmentStart !== null && segmentStart >= from && segmentStart <= to && (
           <g pointerEvents="none">
             <line x1={xOf(segmentStart)} x2={xOf(segmentStart)} y1={AXIS_H - 4} y2={height - 4} stroke="#16a34a" strokeWidth="1.6" strokeDasharray="4 2" />
-            <text x={xOf(segmentStart) + 4} y={AXIS_H + 2} fontSize="8" fontWeight="700" fill="#15803d" stroke="rgba(255,255,255,0.9)" strokeWidth="2" paintOrder="stroke">
+            <text x={xOf(segmentStart) + 4} y={AXIS_H + 2} fontSize="8" fontWeight="700" fill="#22c55e" stroke="var(--chart-halo)" strokeWidth="2.5" strokeLinejoin="round" paintOrder="stroke">
               {`From ${segmentStart.toFixed(2)} km · click the end`}
             </text>
           </g>

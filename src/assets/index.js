@@ -6,7 +6,15 @@ import { TbRoad } from "react-icons/tb";
 import { GiTakeMyMoney } from "react-icons/gi";
 import { RiAccountCircleFill, RiLogoutCircleFill } from "react-icons/ri";
 import { FiLogOut } from "react-icons/fi";
-
+import { BsDash } from "react-icons/bs";
+import { PiFilePdfFill, PiMicrosoftExcelLogoFill } from "react-icons/pi";
+import { FaRoute } from "react-icons/fa";
+import { FaPlus } from "react-icons/fa6";
+import { MdOutlineDraw } from "react-icons/md";
+import { GiJoin } from "react-icons/gi";
+import { TbRulerMeasure } from "react-icons/tb";
+import { RiDeleteBin6Line } from "react-icons/ri";
+import { TfiLayoutLineSolid } from "react-icons/tfi";
 
 
 export const assetImages = {
@@ -23,4 +31,14 @@ export const assetIcons = {
   RiAccountCircleFill,
   RiLogoutCircleFill,
   FiLogOut,
+  BsDash,
+  ExcelLogo: PiMicrosoftExcelLogoFill,
+  PdfLogo: PiFilePdfFill,
+  Route: FaRoute,
+  Plus: FaPlus,
+  Draw: MdOutlineDraw,
+  Join: GiJoin,
+  Ruler: TbRulerMeasure,
+  Delete: RiDeleteBin6Line,
+  Layout: TfiLayoutLineSolid,
 };

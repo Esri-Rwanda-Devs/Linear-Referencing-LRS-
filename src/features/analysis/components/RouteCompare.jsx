@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { LRS_LAYER_DEFS } from "../../../config";
+import { assetIcons } from "../../../assets";
 import { exportComparison } from "../../../utils/excel";
 import { averageMaxSpeed, loadEvents, loadRoute, summariseSegment } from "../../mapping/services/lrsService";
 import RoutePicker from "./RoutePicker";
@@ -78,7 +79,12 @@ export default function RouteCompare({ catalog, route, events, onCompareRoute, o
       </div>
       <div className="segment-actions">
         <button type="button" className="primary" onClick={compare} disabled={state.loading}>{state.loading ? "Loading routes…" : "Compare"}</button>
-        {a && b && <button type="button" className="export-excel" onClick={() => exportComparison(a, b)}>Export</button>}
+        {a && b && (
+          <button type="button" className="export-excel" title="Export comparison to Excel" onClick={() => exportComparison(a, b)}>
+            <assetIcons.ExcelLogo className="file-logo" aria-hidden="true" />
+            <span>Excel</span>
+          </button>
+        )}
         {a && b && (
           <button
             type="button"
@@ -96,7 +102,8 @@ export default function RouteCompare({ catalog, route, events, onCompareRoute, o
               }
             }}
           >
-            {printing ? "Printing…" : "Print"}
+            <assetIcons.PdfLogo className="file-logo" aria-hidden="true" />
+            <span>{printing ? "Printing…" : "PDF"}</span>
           </button>
         )}
         {a && b && <button type="button" className="link" onClick={clear}>Clear</button>}
@@ -118,11 +125,11 @@ export default function RouteCompare({ catalog, route, events, onCompareRoute, o
                   <dl>
                     <dt>Length</dt><dd>{item.route.lengthKm.toFixed(2)} km</dd>
                     <dt>Assets</dt><dd>{item.summary.pointCount} ({perKm(item.summary.pointCount, item.route.lengthKm).toFixed(1)}/km)</dd>
-                    <dt>Pavement</dt><dd title={dominant(8)}>{dominant(8)}</dd>
-                    <dt>Drain</dt><dd title={dominant(7)}>{dominant(7)}</dd>
-                    <dt>Speed</dt><dd title="Average max speed, weighted by segment length. Stretches with no max speed count as 0.">{formatSpeed(side === "a" ? speedA : speedB)}</dd>
-                    <dt>Culverts</dt><dd>{count(10)}</dd>
-                    <dt>Bridges</dt><dd>{count(13)}</dd>
+                    <dt>Pavement</dt><dd title={dominant(10)}>{dominant(10)}</dd>
+                    <dt>Drain</dt><dd title={dominant(6)}>{dominant(6)}</dd>
+                    <dt>Speed</dt><dd title="Sum of each segment’s length times its speed, divided by the full route length. Stretches with no speed count as 0.">{formatSpeed(side === "a" ? speedA : speedB)}</dd>
+                    <dt>Culverts</dt><dd>{count(25)}</dd>
+                    <dt>Bridges</dt><dd>{count(2)}</dd>
                   </dl>
                 </div>
               );
