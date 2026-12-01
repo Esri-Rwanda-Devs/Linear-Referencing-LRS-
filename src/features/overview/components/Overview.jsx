@@ -113,6 +113,48 @@ function analysisTypeShares(types, totalKm, layerId, opts = {}) {
   return complementTypeShares(source, total);
 }
 
+/**
+ * PCI / IRI: share of a road's length in each condition. Range labels like
+ * "Fair(25-50)" are grouped by their condition word so each road reads
+ * e.g. Good 60% · Fair 30% · Poor 10%.
+ */
+const CONDITION_ORDER = [
+  "excellent",
+  "good",
+  "fair",
+  "poor",
+  "very poor",
+  "no data",
+];
+function conditionShares(road, layerId) {
+  const merged = {};
+  Object.values(road?.byType || {}).forEach((item) => {
+    const raw = String(item.name || "").trim() || "No data";
+    const lower = raw.toLowerCase();
+    const word = CONDITION_ORDER.find(
+      (name) =>
+        lower === name ||
+        lower.startsWith(`${name}(`) ||
+        lower.startsWith(`${name} `),
+    );
+    // "poor" must not swallow "very poor".
+    const key =
+      word === "poor" && lower.startsWith("very") ? "very poor" : word || lower;
+    const name = word ? raw.slice(0, word.length) : raw;
+    const entry = merged[key] || { name, km: 0, count: 0 };
+    entry.km += Number(item.km) || 0;
+    entry.count += Number(item.count) || 0;
+    merged[key] = entry;
+  });
+  const rank = (name) => {
+    const at = CONDITION_ORDER.indexOf(String(name).toLowerCase());
+    return at < 0 ? CONDITION_ORDER.length : at;
+  };
+  return analysisTypeShares(Object.values(merged), road?.totalKm, layerId, {
+    pavementField: "pci",
+  }).sort((a, b) => rank(a.name) - rank(b.name));
+}
+
 const LINE_EVENT_DEFS = LRS_LAYER_DEFS.filter((def) => def.kind === "line");
 /** Line events that carry categories (pavement, drain, speed, carriageway). */
 const ANALYSIS_DEFS = LINE_EVENT_DEFS.filter((def) => !def.route);
@@ -165,8 +207,20 @@ function usesKmBars(layerId) {
  * better, upper bounds). Each road is classed from its length-weighted score.
  */
 const SCORE_CLASSES = {
-  pci: { name: "PCI", classes: PCI_CLASSES, higherIsBetter: true, digits: 0, unit: "" },
-  iri: { name: "IRI", classes: IRI_CLASSES, higherIsBetter: false, digits: 1, unit: " m/km" },
+  pci: {
+    name: "PCI",
+    classes: PCI_CLASSES,
+    higherIsBetter: true,
+    digits: 0,
+    unit: "",
+  },
+  iri: {
+    name: "IRI",
+    classes: IRI_CLASSES,
+    higherIsBetter: false,
+    digits: 1,
+    unit: " m/km",
+  },
 };
 
 function scoreSpecFor(layerId, pavementField) {
@@ -222,7 +276,8 @@ function iriColor(key) {
   if (/\b(good|excellent)\b/.test(key)) return colors.good;
   const first = Number(key.match(/\d+(?:\.\d+)?/)?.[0]);
   if (!Number.isFinite(first)) return null;
-  if (/^\s*>/.test(key) || /\b(over|above)\b/.test(key)) return colors["very poor"];
+  if (/^\s*>/.test(key) || /\b(over|above)\b/.test(key))
+    return colors["very poor"];
   if (first < 4) return colors.good;
   if (first < 6) return colors.fair;
   if (first < 10) return colors.poor;
@@ -485,8 +540,9 @@ function roadsToDominantBands(roads, layerId, opts = {}) {
       opts,
     );
     const top =
-      [...shares].sort((a, b) => (Number(b.km) || 0) - (Number(a.km) || 0))[0] ||
-      null;
+      [...shares].sort(
+        (a, b) => (Number(b.km) || 0) - (Number(a.km) || 0),
+      )[0] || null;
     const pct = Number.isFinite(top?.pct) ? top.pct : 0;
     const name = String(top?.name || "").trim();
     return {
@@ -640,7 +696,7 @@ function CountFilterBars({
                   {valueText(value)}
                   {metric === "km" && Number.isFinite(roads) ? (
                     <small>
-                      {numberText(roads)} {roads === 1 ? "road" : "roads"}
+                      {/* {numberText(roads)} {roads === 1 ? "road" : "roading"} */}
                     </small>
                   ) : null}
                 </b>
@@ -828,19 +884,21 @@ function roadTypeShare(road, typeNeedle, layerId, opts = {}) {
 }
 
 function RoadTypeBar({ road, layerId, shareLabel, dim = "" }) {
-  // PCI / IRI already class the whole road from its length-weighted score —
-  // the per-segment mix legend is redundant there.
-  if (dim === "pci" || dim === "iri") return null;
   const totalKm = Number(road?.totalKm) || 0;
-  const types = analysisTypeShares(
-    Object.values(road?.byType || {}),
-    totalKm,
-    layerId,
-    {
-      pavementField: dim,
-      collapsePavement: dim === "paved_band" || dim === "category" || !dim,
-    },
-  );
+  // PCI / IRI: how much of the road is in each condition.
+  const types =
+    dim === "pci" || dim === "iri"
+      ? conditionShares(road, layerId)
+      : analysisTypeShares(
+          Object.values(road?.byType || {}),
+          totalKm,
+          layerId,
+          {
+            pavementField: dim,
+            collapsePavement:
+              dim === "paved_band" || dim === "category" || !dim,
+          },
+        );
   if (!types.length || !(totalKm > 0)) return null;
   const focus = String(shareLabel || "")
     .trim()
@@ -904,6 +962,7 @@ export function AnalysisBox({
   pavementField = "paved_band",
   drainageMode = "type",
   roads,
+  totalRoads = null,
   loading,
   error,
   place,
@@ -990,15 +1049,15 @@ export function AnalysisBox({
           {OVERVIEW_PAVEMENT_FIELDS.map((key) => [key, PAVEMENT_FIELDS[key]])
             .filter(([, spec]) => spec)
             .map(([key, spec]) => (
-            <button
-              key={key}
-              type="button"
-              className={pavementField === key ? "on" : ""}
-              onClick={() => onPavementField?.(key)}
-            >
-              {spec.label}
-            </button>
-          ))}
+              <button
+                key={key}
+                type="button"
+                className={pavementField === key ? "on" : ""}
+                onClick={() => onPavementField?.(key)}
+              >
+                {spec.label}
+              </button>
+            ))}
         </div>
       ) : null}
       {Number(layerId) === 6 ? (
@@ -1037,7 +1096,21 @@ export function AnalysisBox({
         </div>
         <div>
           <span>Roads</span>
-          <b>{loading ? "…" : listed.length || "—"}</b>
+          <b
+            title={
+              Number.isFinite(totalRoads)
+                ? "Roads (sections of one road count once)"
+                : undefined
+            }
+          >
+            {loading
+              ? "…"
+              : Number.isFinite(totalRoads) &&
+                  totalRoads > 0 &&
+                  listed.length !== totalRoads
+                ? `${listed.length}`
+                : listed.length || "—"}
+          </b>
         </div>
       </div>
       {shares.length > 0 ? (
@@ -1130,9 +1203,7 @@ export function AnalysisBox({
                   .join(" · ")
               : bandMode
                 ? [
-                    road.typeBand
-                      ? typeLabel(layerId, road.typeBand)
-                      : null,
+                    road.typeBand ? typeLabel(layerId, road.typeBand) : null,
                     Number.isFinite(road.dominantPct)
                       ? `${road.dominantPct}%`
                       : null,
@@ -1166,10 +1237,10 @@ export function AnalysisBox({
                 : kmBars && typeValue && focusPart
                   ? `${typeLabel(layerId, focusPart.name)} ${kmText(focusPart.km)} km`
                   : Number(layerId) === 14 && road.avgSpeed != null
-                  ? `Avg ${road.avgSpeed} km/h`
-                  : focusPart
-                    ? `${typeLabel(layerId, focusPart.name)} ${focusPart.pct}%`
-                    : "—";
+                    ? `Avg ${road.avgSpeed} km/h`
+                    : focusPart
+                      ? `${typeLabel(layerId, focusPart.name)} ${focusPart.pct}%`
+                      : "—";
             return (
               <li key={road.key}>
                 <button
@@ -1266,8 +1337,14 @@ function SegmentStrip({
     const raw = String(type || "")
       .trim()
       .toLowerCase();
-    const status = raw.includes("(") ? raw.slice(0, raw.indexOf("(")).trim() : raw;
-    return status === focus || raw.startsWith(`${focus}(`) || raw.startsWith(`${focus} `);
+    const status = raw.includes("(")
+      ? raw.slice(0, raw.indexOf("(")).trim()
+      : raw;
+    return (
+      status === focus ||
+      raw.startsWith(`${focus}(`) ||
+      raw.startsWith(`${focus} `)
+    );
   };
   const visible = focus
     ? segments.filter((item) => matches(item.type))
@@ -1858,7 +1935,9 @@ export default function Overview({ query = "", onQuery }) {
   const [lineFocus, setLineFocus] = useState(String(PAVEMENT_LAYER_ID));
   const [typeValue, setTypeValue] = useState("");
   // Paved band / Surface are RLRS-only; the Overview opens on pavement Type.
-  const [pavementField, setPavementField] = useState(OVERVIEW_PAVEMENT_FIELDS[0]);
+  const [pavementField, setPavementField] = useState(
+    OVERVIEW_PAVEMENT_FIELDS[0],
+  );
   const [drainageMode, setDrainageMode] = useState("type");
   const [roadKey, setRoadKey] = useState("");
   const [roadZoomNonce, setRoadZoomNonce] = useState(0);
@@ -2111,6 +2190,7 @@ export default function Overview({ query = "", onQuery }) {
     analysisDim,
     bandMode,
     categories,
+    analysisRoads,
     typeFilteredRoads,
     typeShares,
   } = useRoadAnalysis({
@@ -2123,6 +2203,20 @@ export default function Overview({ query = "", onQuery }) {
     roadKey,
     fallbackGroups: pavementGroups,
   });
+  // A picked route that does not meet the picked condition is dropped.
+  useEffect(() => {
+    if (!typeValue || !roadKey || roadStatsLoading) return;
+    const needle = String(roadKey).trim().toLowerCase();
+    const isPicked = (road) =>
+      String(road.key || "").toLowerCase() === needle ||
+      String(road.code || "").toLowerCase() === needle;
+    // Only drop roads this layer knows about, so unknown keys are left alone.
+    if (!analysisRoads.some(isPicked)) return;
+    if (typeFilteredRoads.some(isPicked)) return;
+    setRoadKey("");
+    setRoadQuery("");
+    setRoadFromAnalysis(false);
+  }, [typeValue, roadKey, roadStatsLoading, analysisRoads, typeFilteredRoads]);
   const shareLabel = useMemo(() => {
     if (typeValue) return String(typeValue);
     if (bandMode) return "";
@@ -2543,6 +2637,7 @@ export default function Overview({ query = "", onQuery }) {
               pavementField={pavementField}
               drainageMode={drainageMode}
               roads={typeFilteredRoads}
+              totalRoads={analysisRoads.length}
               loading={roadStatsLoading}
               error={roadStatsError}
               place={place}

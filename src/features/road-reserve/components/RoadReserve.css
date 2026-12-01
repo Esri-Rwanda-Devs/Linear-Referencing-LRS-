@@ -377,7 +377,9 @@
 .rr-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .rr-table th { text-align: left; font-size: 12px; color: var(--color-text-muted); font-weight: 650; padding: 8px; border-bottom: 1px solid var(--color-border); background: transparent; }
 .rr-table td { padding: 8px; border-bottom: 1px solid var(--color-border); color: var(--color-text); }
-.rr-table tr.on td { background: var(--color-hover); }
+.rr-table tr.on td { background: var(--color-warm-bg); font-weight: 600; }
+/* Active parcel (picked in the table or on the map): accent bar on the left. */
+.rr-table tr.on td:first-child { box-shadow: inset 3px 0 0 #c2410c; }
 .rr-table button.link { border: 0; background: none; color: var(--color-link); font-weight: 700; }
 .rr-page { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; flex: 1; }
 .app.page-reserve-board .rr-page { height: 100%; }

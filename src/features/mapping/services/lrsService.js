@@ -442,9 +442,9 @@ function layerOf(def) {
     layerPromises.set(
       def.id,
       fetchLayerOnce(def)
-      .catch((error) => {
-        console.error(def.title, error);
-        failedLayers.add(def.title);
+        .catch((error) => {
+          console.error(def.title, error);
+          failedLayers.add(def.title);
           return {
             id: def.id,
             name: def.title,
@@ -457,10 +457,10 @@ function layerOf(def) {
             toField: null,
             def,
           };
-      })
-      .then((layer) => {
-        publishLayer(layer);
-        return layer;
+        })
+        .then((layer) => {
+          publishLayer(layer);
+          return layer;
         }),
     );
   }
@@ -1220,7 +1220,9 @@ export function overviewWhere(spec, boundary, typeNeedle = "", extras = {}) {
       parts.push(
         `(${safeRoadFields
           .map((name) =>
-            keys.length === 1 ? `${name} = '${keys[0]}'` : `${name} IN (${list})`,
+            keys.length === 1
+              ? `${name} = '${keys[0]}'`
+              : `${name} IN (${list})`,
           )
           .join(" OR ")})`,
       );
@@ -1631,14 +1633,6 @@ function segmentScore(raw, rangeText) {
   return numbers[0];
 }
 
-/**
- * Per-road length and type breakdown for a line-event layer (no geometry).
- * options.valueField — override category column (pavement_type, pci_range, …)
- * options.drainageMode — "type" | "condition" (LHS + RHS)
- * options.numericField — numeric score averaged by length per road (avgScore)
- * options.pavedField — paved/unpaved column; road.paved is true when ≥ half is paved
- * Drainage always reads both LHS and RHS with the same type colours.
- */
 export async function loadLineEventRoadStats(
   layerId,
   levelId = "",
@@ -1676,7 +1670,8 @@ export async function loadLineEventRoadStats(
       `${def.title} has no road code, route id, or road name column.`,
     );
   }
-  const codes = !codeField && routeField ? await routeCodeMap() : null;
+  // Route id → road code, also used when a segment's own road_code is blank.
+  const codes = routeField ? await routeCodeMap() : null;
   const plan = lengthPlan(meta);
   const perUnit = await measureDivisor(def, plan);
   const lengthField = fields.find((field) =>
@@ -1684,7 +1679,9 @@ export async function loadLineEventRoadStats(
   )?.name;
   // Optional numeric score (PCI / IRI) averaged by segment length per road.
   const fieldByName = (name) => {
-    const wanted = String(name || "").trim().toLowerCase();
+    const wanted = String(name || "")
+      .trim()
+      .toLowerCase();
     return wanted
       ? fields.find((field) => field.name.toLowerCase() === wanted) || null
       : null;
@@ -1732,16 +1729,33 @@ export async function loadLineEventRoadStats(
   };
 
   const roads = new Map();
+  // Learn route id / road name → road code from segments that carry both, so
+  // sections of one road (several route ids) always count as a single road.
+  const learnedByRoute = new Map();
+  const learnedByName = new Map();
+  (features || []).forEach((feature) => {
+    const attrs = feature.attributes || {};
+    const code = codeField ? String(attrs[codeField] ?? "").trim() : "";
+    if (!code) return;
+    const routeId = routeField ? String(attrs[routeField] ?? "").trim() : "";
+    const name = nameField ? String(attrs[nameField] ?? "").trim() : "";
+    if (routeId && !learnedByRoute.has(routeKey(routeId)))
+      learnedByRoute.set(routeKey(routeId), code);
+    if (name && !learnedByName.has(routeKey(name)))
+      learnedByName.set(routeKey(name), code);
+  });
   // One OBJECTID → one count on its road (never tally the same segment twice).
   const seenSegments = new Set();
   (features || []).forEach((feature) => {
     const attrs = feature.attributes || {};
     const routeId = routeField ? String(attrs[routeField] ?? "").trim() : "";
+    const name = nameField ? String(attrs[nameField] ?? "").trim() : "";
     const code = (
       (codeField ? String(attrs[codeField] ?? "").trim() : "") ||
-      (codes && routeId ? codes.get(routeKey(routeId)) || "" : "")
+      (routeId ? learnedByRoute.get(routeKey(routeId)) || "" : "") ||
+      (codes && routeId ? codes.get(routeKey(routeId)) || "" : "") ||
+      (name ? learnedByName.get(routeKey(name)) || "" : "")
     ).trim();
-    const name = nameField ? String(attrs[nameField] ?? "").trim() : "";
     const key = code || routeId || name;
     if (!key) return;
     const oid =
@@ -1956,7 +1970,12 @@ async function countNearLine(def, line, extraWhere) {
  * Everything on one road: point asset counts and each line event's segments
  * (from/to km and category), optionally inside one boundary.
  */
-export async function loadRoadProfile(key, levelId = "", areaName = "", options = {}) {
+export async function loadRoadProfile(
+  key,
+  levelId = "",
+  areaName = "",
+  options = {},
+) {
   const road = await resolveRoad(key);
   let linePromise = null;
   const centreline = () => (linePromise ||= roadLine(road).catch(() => null));
@@ -2006,10 +2025,9 @@ export async function loadRoadProfile(key, levelId = "", areaName = "", options 
               : PAVEMENT_FIELD_SPECS[pavementDim] || PAVEMENT_CATEGORY;
           const override = String(spec?.field || "").trim();
           if (override) {
-            value =
-              fields.find(
-                (field) => field.name.toLowerCase() === override.toLowerCase(),
-              ) || { name: override, type: "esriFieldTypeString" };
+            value = fields.find(
+              (field) => field.name.toLowerCase() === override.toLowerCase(),
+            ) || { name: override, type: "esriFieldTypeString" };
           }
         }
         const drain =
@@ -2169,12 +2187,12 @@ export async function adminAt(longitude, latitude) {
         y: latitude,
         spatialReference: { wkid: 4326 },
       }),
-    geometryType: "esriGeometryPoint",
-    inSR: "4326",
-    spatialRel: "esriSpatialRelIntersects",
-    outFields: "province,district,sector,cell,village",
-    returnGeometry: "false",
-    resultRecordCount: "1",
+      geometryType: "esriGeometryPoint",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
+      outFields: "province,district,sector,cell,village",
+      returnGeometry: "false",
+      resultRecordCount: "1",
     },
     2,
     ADMIN,
@@ -2198,10 +2216,10 @@ export async function loadFeature(def, oid) {
   const data = await queryFeatures(
     def.id,
     {
-    where: `${oidField} = ${Number(oid)}`,
-    outFields: "*",
-    returnGeometry: "true",
-    outSR: "4326",
+      where: `${oidField} = ${Number(oid)}`,
+      outFields: "*",
+      returnGeometry: "true",
+      outSR: "4326",
     },
     2,
     service,
@@ -2216,7 +2234,7 @@ function editPayloadSummary(payload) {
       const features = JSON.parse(value);
       summary[key] = (Array.isArray(features) ? features : [features]).map(
         (feature) => ({
-        attributes: feature.attributes || null,
+          attributes: feature.attributes || null,
           geometry: !feature.geometry
             ? null
             : feature.geometry.x != null
@@ -2606,11 +2624,11 @@ export async function loadRoute(routeId) {
   if (!routeField) throw new Error("Road Network has no route id field");
   const features = (
     await queryPages(ROAD_ID, {
-    where: whereEquals(routeField, routeId, routeType),
-    outFields: "*",
-    returnGeometry: "true",
-    returnTrueCurves: "true",
-    resultRecordCount: "200",
+      where: whereEquals(routeField, routeId, routeType),
+      outFields: "*",
+      returnGeometry: "true",
+      returnTrueCurves: "true",
+      resultRecordCount: "200",
     })
   ).filter(hasGeometry);
   if (!features.length)
@@ -2677,7 +2695,7 @@ function routeIds(route) {
   return [
     ...new Set(
       [route.id, route.trajectory, route.code]
-    .map((value) => String(value ?? "").trim())
+        .map((value) => String(value ?? "").trim())
         .filter((value) => value && value !== "Road Network"),
     ),
   ];
@@ -2755,8 +2773,8 @@ export async function featuresForRoute(def, route) {
     const extra = await queryPages(
       def.id,
       {
-      ...geometry,
-      where: "1=1",
+        ...geometry,
+        where: "1=1",
         geometry: JSON.stringify({
           xmin: box.minX,
           ymin: box.minY,
@@ -2764,9 +2782,9 @@ export async function featuresForRoute(def, route) {
           ymax: box.maxY,
           spatialReference: { wkid: 4326 },
         }),
-      geometryType: "esriGeometryEnvelope",
-      inSR: "4326",
-      spatialRel: "esriSpatialRelIntersects",
+        geometryType: "esriGeometryEnvelope",
+        inSR: "4326",
+        spatialRel: "esriSpatialRelIntersects",
       },
       2,
       service,
@@ -2789,8 +2807,8 @@ export async function featuresForRoute(def, route) {
       await queryPages(
         def.id,
         {
-      ...geometry,
-      where: "1=1",
+          ...geometry,
+          where: "1=1",
           geometry: JSON.stringify({
             xmin: box.minX,
             ymin: box.minY,
@@ -2798,9 +2816,9 @@ export async function featuresForRoute(def, route) {
             ymax: box.maxY,
             spatialReference: { wkid: 4326 },
           }),
-      geometryType: "esriGeometryEnvelope",
-      inSR: "4326",
-      spatialRel: "esriSpatialRelIntersects",
+          geometryType: "esriGeometryEnvelope",
+          inSR: "4326",
+          spatialRel: "esriSpatialRelIntersects",
         },
         3,
         service,
@@ -2821,8 +2839,8 @@ export async function featuresForRoute(def, route) {
       await queryPages(
         def.id,
         {
-      ...geometry,
-      where: "1=1",
+          ...geometry,
+          where: "1=1",
           geometry: JSON.stringify({
             xmin: box.minX,
             ymin: box.minY,
@@ -2830,9 +2848,9 @@ export async function featuresForRoute(def, route) {
             ymax: box.maxY,
             spatialReference: { wkid: 4326 },
           }),
-      geometryType: "esriGeometryEnvelope",
-      inSR: "4326",
-      spatialRel: "esriSpatialRelIntersects",
+          geometryType: "esriGeometryEnvelope",
+          inSR: "4326",
+          spatialRel: "esriSpatialRelIntersects",
         },
         2,
         service,
@@ -2852,8 +2870,8 @@ export async function loadEvents(route) {
   const layers = await Promise.all(
     defs.map((def) =>
       featuresForRoute(def, route).catch((error) => {
-    console.error(def.title, error);
-    failedLayers.add(def.title);
+        console.error(def.title, error);
+        failedLayers.add(def.title);
         return {
           id: def.id,
           name: def.title,
@@ -2874,7 +2892,7 @@ export async function loadEvents(route) {
     features.forEach((feature, index) => {
       const name =
         layer.id === 14
-        ? String(maxSpeedValue(feature.attributes))
+          ? String(maxSpeedValue(feature.attributes))
           : layer.id === 3
             ? carriagewayType(feature.attributes) || "Carriageway"
             : layer.id === 20
@@ -3448,7 +3466,8 @@ let accidentHotspotCache = null;
  */
 export function loadAccidentHotspots({ refresh = false } = {}) {
   const fresh =
-    accidentHotspotCache && Date.now() - accidentHotspotCache.at < 10 * 60 * 1000;
+    accidentHotspotCache &&
+    Date.now() - accidentHotspotCache.at < 10 * 60 * 1000;
   if (fresh && !refresh) return accidentHotspotCache.promise;
   const promise = (async () => {
     const def = LRS_LAYER_DEFS.find((item) => item.id === ACCIDENT_LAYER);
@@ -3496,7 +3515,12 @@ export function loadAccidentHotspots({ refresh = false } = {}) {
       }
       const hits = entry.items
         .map((item) => {
-          const hit = locateOnRoute(route.vertices, route.measures, item.at, 0.15);
+          const hit = locateOnRoute(
+            route.vertices,
+            route.measures,
+            item.at,
+            0.15,
+          );
           return hit ? { measure: hit.measure, oid: item.oid } : null;
         })
         .filter(Boolean);
@@ -3506,11 +3530,19 @@ export function loadAccidentHotspots({ refresh = false } = {}) {
       );
       if (!routeSpans.length) return;
       routeSpans.forEach((span) => {
-        const path = sliceVertices(route.vertices, route.measures, span.from, span.to);
+        const path = sliceVertices(
+          route.vertices,
+          route.measures,
+          span.from,
+          span.to,
+        );
         if (path.length > 1) spans.push({ ...span, routeId: entry.id, path });
       });
       hits.forEach((hit) => {
-        if (hit.oid != null && inHotspot(routeSpans, hit.measure, route.lengthKm))
+        if (
+          hit.oid != null &&
+          inHotspot(routeSpans, hit.measure, route.lengthKm)
+        )
           hiddenOids.push(hit.oid);
       });
     };
@@ -3656,14 +3688,14 @@ export function summariseSegment(events, from, to) {
         (sum, value) => sum + value,
         0,
       );
-    const values = [...layer.byName.entries()]
+      const values = [...layer.byName.entries()]
         .map(([name, value]) => ({
           name,
           km: value,
           share: coveredKm ? value / coveredKm : 0,
           color: layer.colors?.get(name) || layer.color,
         }))
-      .sort((a, b) => b.km - a.km);
+        .sort((a, b) => b.km - a.km);
       return {
         layerId: layer.layerId,
         title: layer.title,
