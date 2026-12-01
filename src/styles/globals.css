@@ -1215,6 +1215,58 @@ main.focus-chart .map-pane { overflow: hidden; visibility: hidden; }
 :root[data-theme="dark"] .esri-ui-corner .esri-component { box-shadow: var(--shadow-md); }
 :root[data-theme="dark"] .esri-attribution { background-color: var(--color-overlay); color: var(--color-text-muted); }
 
+/* Popup: 4.29 renders header/footer with Calcite components (shadow DOM),
+   so recolor via Calcite variables, which inherit into the shadow roots. */
+:root[data-theme="dark"] .esri-popup,
+:root[data-theme="dark"] .esri-features {
+  color-scheme: dark;
+  --calcite-color-foreground-1: var(--color-surface);
+  --calcite-color-foreground-2: var(--color-hover);
+  --calcite-color-foreground-3: var(--color-surface-muted);
+  --calcite-color-background: var(--color-surface);
+  --calcite-color-text-1: var(--color-text-strong);
+  --calcite-color-text-2: var(--color-text);
+  --calcite-color-text-3: var(--color-text-muted);
+  --calcite-color-border-1: var(--color-border);
+  --calcite-color-border-2: var(--color-border);
+  --calcite-color-border-3: var(--color-border);
+  --calcite-color-brand: var(--color-primary);
+  --calcite-color-brand-hover: var(--color-primary-hover);
+  --calcite-ui-foreground-1: var(--color-surface);
+  --calcite-ui-foreground-2: var(--color-hover);
+  --calcite-ui-foreground-3: var(--color-surface-muted);
+  --calcite-ui-background: var(--color-surface);
+  --calcite-ui-text-1: var(--color-text-strong);
+  --calcite-ui-text-2: var(--color-text);
+  --calcite-ui-text-3: var(--color-text-muted);
+  --calcite-ui-border-1: var(--color-border);
+  --calcite-ui-border-2: var(--color-border);
+  --calcite-ui-border-3: var(--color-border);
+  --calcite-ui-brand: var(--color-primary);
+}
+:root[data-theme="dark"] .esri-popup__main-container,
+:root[data-theme="dark"] .esri-popup__main-container calcite-flow,
+:root[data-theme="dark"] .esri-popup__main-container calcite-flow-item,
+:root[data-theme="dark"] .esri-popup__main-container calcite-action-bar,
+:root[data-theme="dark"] .esri-features__container,
+:root[data-theme="dark"] .esri-feature,
+:root[data-theme="dark"] .esri-feature__content-element,
+:root[data-theme="dark"] .esri-features__footer {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+:root[data-theme="dark"] .esri-popup__header-title,
+:root[data-theme="dark"] .esri-features__heading { color: var(--color-text-strong); }
+:root[data-theme="dark"] .esri-popup__pointer-direction,
+:root[data-theme="dark"] .esri-popup__button { background-color: var(--color-surface); color: var(--color-text); }
+:root[data-theme="dark"] .esri-feature-fields__field-header { color: var(--color-text-muted); }
+:root[data-theme="dark"] .esri-feature-fields__field-data { color: var(--color-text-strong); }
+:root[data-theme="dark"] .esri-feature-fields__field-header,
+:root[data-theme="dark"] .esri-feature-fields__field-data { border-color: var(--color-border); }
+:root[data-theme="dark"] .esri-widget__table tr:nth-child(odd) { background-color: var(--color-surface-muted); }
+:root[data-theme="dark"] .esri-widget__table tr:nth-child(even) { background-color: var(--color-surface); }
+:root[data-theme="dark"] .esri-feature a { color: var(--color-link); }
+
 .parcel-popup-head { margin: 12px 0 6px; font-size: 13px; font-weight: 600; }
 .parcel-popup-note { margin: 0; font-size: 12px; color: var(--color-text-muted); }
 .parcel-popup-buildings { width: 100%; font-size: 12px; }

@@ -2638,19 +2638,6 @@ export default function Overview({ query = "", onQuery }) {
             <p className="ov-empty">Nothing matches that filter.</p>
           )}
       </div>
-      {/* {(loading || areaLoading) && (
-        <div className="ov-loader" role="status" aria-live="polite">
-          <div className="ov-loader-card">
-            <span className="ov-spinner" aria-hidden="true" />
-            <p>{areaLoading ? `Loading ${place || "area"}…` : "Loading overview data…"}</p>
-            <span>
-              {error
-                ? "Some layers are still catching up."
-                : "Cards, map, and graphs stay visible while counts load."}
-            </span>
-          </div>
-        </div>
-      )} */}
     </section>
   );
 }
