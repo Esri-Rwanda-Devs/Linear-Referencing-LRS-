@@ -15,7 +15,7 @@ import { GiJoin } from "react-icons/gi";
 import { TbRulerMeasure } from "react-icons/tb";
 import { RiDeleteBin6Line } from "react-icons/ri";
 import { TfiLayoutLineSolid } from "react-icons/tfi";
-
+import { RiCarLine } from "react-icons/ri";
 
 export const assetImages = {
   rtdaLogo,
@@ -41,4 +41,5 @@ export const assetIcons = {
   Ruler: TbRulerMeasure,
   Delete: RiDeleteBin6Line,
   Layout: TfiLayoutLineSolid,
+  Car: RiCarLine,
 };
