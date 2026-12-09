@@ -352,7 +352,7 @@ export function HdmPriority() {
 
       <DataNotice data={data} />
 
-      <p className="muted-note hdm-lead">
+      {/* <p className="muted-note hdm-lead">
         HDM-4 style screening ranks roads by PCI, IRI and V/C, suggests works from condition, then packs
         those works into the budget you type. Changing the amount re-packs the last scores without a new run.
         {health.data === false && (
@@ -368,7 +368,7 @@ export function HdmPriority() {
           </>
         )}
         {traffic.error && <> V/C could not be loaded from traffic layers; ranking uses PCI and IRI only.</>}
-      </p>
+      </p> */}
 
       <section className="card hdm-filters" aria-label="Analysis filters">
         <label className="inline-field grow">

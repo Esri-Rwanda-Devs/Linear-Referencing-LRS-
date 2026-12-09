@@ -76,7 +76,7 @@ export async function runPriorityAnalysis(
 ): Promise<HdmPriorityResponse> {
   let res: Response;
   try {
-    res = await fetch(`${base()}/priority`, {
+    res = await fetch(`${base()}/api/hdm4/priority`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
