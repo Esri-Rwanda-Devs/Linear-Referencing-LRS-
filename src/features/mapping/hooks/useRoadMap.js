@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ADMIN, BUILDING_FOOTPRINT_URL, LAND_PRICE_URL, GEOCODE_KEY, GEOCODE_URL, LRS_LAYER_DEFS, PARCEL_MIN_SCALE, PAVED_TYPE_SHADES, PAVEMENT_LAYER_ID, PARCEL_SERVICES, PARCELS_ROOT, VALUE_COLORS, WATER } from "../../../config";
 import { distanceToPathM, insertOnPath, pathLengthM, pointInRing, rectangleRing, simplifyRing } from "../../cost/utils/corridor";
 import { flattenPaths, haversineKm, locateOnRoute, pointAtMeasure, sliceVertices, toLonLat } from "../../analysis/utils/geometry";
-import { ACCIDENT_LAYER, accidentInLastMonth, accidentTime, featuresForRoute, hotspotSpans, inHotspot, lineTone, loadLayerInExtent, loadRoadsInExtent, prepareRoads, routeHotspots, routeKey, segmentAccidents, signInToLrs } from "../services/lrsService";
+import { ACCIDENT_LAYER, accidentInLastMonth, accidentTime, featuresForRoute, hotspotSpans, inHotspot, lineTone, loadLayerInExtent, loadRoadsInExtent, prepareRoads, refusePortalDialog, routeHotspots, routeKey, segmentAccidents, signInToLrs } from "../services/lrsService";
 import { PMS_COLORS } from "../../pavement/pms";
 import { markerSymbol } from "../icons";
 import { carriagewaySymbol } from "../lineSymbols";
@@ -77,7 +77,7 @@ function loadModules(names) {
   });
 }
 
-export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent, hiddenLayerIds, segment, segmentStart, segmentPicking, onSegmentClick, compareRoute, compareEvents, compareCursor, compareEvent, uiPanel, analysis, pickingOrigin, onOrigin, onHoverMeasure, onLeave, onFocusChange, onPickRoute, routeLoadingRef, editing = false, placing = false, planning = false, rivers = false, buildings = false, pavement = false, planDraw = false, planMeasure = false, planVertices = null, planEdit = false, planVertexMode = "move", planWidth = 20, onPlanClick, onPlanFinish, onPlanCommit, planSnapPoint, onEditHit, onEditPlace, placeMarks = null, placeAnchor = null, planReports = null, onParcelPick = null }) {
+export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent, hiddenLayerIds, segment, segmentStart, segmentPicking, onSegmentClick, compareRoute, compareEvents, compareCursor, compareEvent, uiPanel, analysis, pickingOrigin, onOrigin, onHoverMeasure, onLeave, onFocusChange, onPickRoute, routeLoadingRef, editing = false, placing = false, planning = false, rivers = false, buildings = false, pavement = false, planDraw = false, planMeasure = false, planVertices = null, planEdit = false, planVertexMode = "move", planWidth = 20, onPlanClick, onPlanFinish, onPlanCommit, planSnapPoint, onEditHit, onEditPlace, placeMarks = null, placeAnchor = null, planReports = null, onParcelPick = null, signedIn = false }) {
   /** A click on a parcel in the reserve reports its key so the table can highlight it. */
   const parcelPickRef = useRef(onParcelPick);
   parcelPickRef.current = onParcelPick;
@@ -143,6 +143,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
   focusRef.current = onFocusChange;
 
   useEffect(() => {
+    if (!signedIn) return undefined;
     let view;
     let cancelled = false;
     prepareRoads();
@@ -176,6 +177,13 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
     loadModules(MODULES).then(async (mods) => {
       if (cancelled || !ref.current) return;
       const [Map, MapView, FeatureLayer, GraphicsLayer, Graphic, Polyline, Point, Polygon, geometryEngine, SimpleLineSymbol, SimpleMarkerSymbol, SimpleFillSymbol, TextSymbol, FeatureEffect, FeatureFilter, Search, Locate, webMercatorUtils, esriConfig] = mods;
+      refusePortalDialog();
+      try {
+        await signInToLrs();
+      } catch (error) {
+        console.warn("[LRS] Map token unavailable", error);
+      }
+      if (cancelled || !ref.current) return;
       if (GEOCODE_KEY) {
         esriConfig.request.interceptors.push({
           urls: /esrirw\.rw\/server\/rest\/services\/Reverse_Geocoding_Version9/i,
@@ -1317,7 +1325,6 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
        * portal token is not valid there: sending it makes even public parcel
        * services fail with "Invalid token". Query without a token first and only
        * retry with the portal token when the service says a token is required.
-       * (refreshParcels still requires the user to be signed in first.)
        */
       const parcelPost = async (url, params, timeoutMs = 15000) => {
         const send = async (token) => {
@@ -1411,8 +1418,6 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
           return;
         }
         try {
-          // Block anonymous parcel loads — portal sign-in is required first.
-          await signInToLrs();
           const counts = await Promise.all(PARCEL_SERVICES.map(async (name) => {
             try {
               return [name, await parcelCount(name, box)];
@@ -2398,7 +2403,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
       if (mapApi) mapApi.current = null;
       view?.destroy();
     };
-  }, []);
+  }, [signedIn]);
 
   useEffect(() => {
     const bag = api.current;
@@ -2844,7 +2849,6 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
     return () => window.clearTimeout(timer);
   }, [rivers, route, planVertices, planWidth, planDraw, ready]);
   useEffect(() => {
-    let stop = false;
     const bag = api.current;
     if (!bag?.showBuildings) return undefined;
     // With a drawn plan, only corridor footprints from estimatePlan/planLayer
@@ -2854,6 +2858,7 @@ export function useRoadMap({ mapApi, route, events, cursor, project, activeEvent
       bag.showBuildings(false);
       return undefined;
     }
+    let stop = false;
     signInToLrs().then(({ token }) => {
       if (!stop) bag.showBuildings(true, token);
     }).catch(() => {

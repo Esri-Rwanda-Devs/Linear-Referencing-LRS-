@@ -1,14 +1,17 @@
 import { useMemo, useState } from 'react'
+import { Permit } from '../../auth/Access'
+import { PERMISSIONS } from '../../auth/permissions'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AssessmentDrawer } from '../components/AssessmentDrawer'
 import { Autocomplete, type AutoOption } from '../components/Autocomplete'
 import { DataNotice, PageHead } from '../components/Common'
 import { Icons } from '../components/Icons'
+import { IndicatorCard } from '../components/IndicatorCard'
 import { NetworkOverview } from '../components/NetworkOverview'
 import { RoadProfile } from '../components/RoadProfile'
 import { SectionMap } from '../components/SectionMap'
-import { CAT, CAT_COLOURS, CAT_NAMES, CAT_SHORT, isPoor, NO_DATA_COLOUR, PCI_CATS } from '../config/pavement'
-import { downloadCsv, fmt, range, shares } from '../lib/format'
+import { CAT, CAT_NAMES, CAT_SHORT, isPoor, PCI_CATS } from '../config/pavement'
+import { downloadCsv, fmt, range } from '../lib/format'
 import {
   byRoad, catOf, distribution, roadClass, colourOfCat, INDICATORS, legendFor, MEASURE_LABEL, measureFor, nameOfCat, catsFor, averagePciClass, sectionPciCat, surfaceOf, remainingLife,
   totalKm, wavg, type Indicator, type RoadSummary, type Section,
@@ -91,7 +94,9 @@ export function ConditionMap() {
         <div style={{ minWidth: 260 }}>
           <Autocomplete compact label="Road selection" placeholder="Select road (route or name)" value={search} onChange={(v) => { setSearch(v); setRouteId(null); setSelId(null) }} options={roadOptions} />
         </div>
-        <button className="btn" onClick={exportSheet} disabled={secs.length === 0}>Export map sheet</button>
+        <Permit permission={PERMISSIONS.pmsExport}>
+          <button className="btn" onClick={exportSheet} disabled={secs.length === 0}>Export map sheet</button>
+        </Permit>
       </PageHead>
       <DataNotice data={data} />
       {net.error && <div className="error-box" role="alert"><strong>Road network (layer 1) could not be loaded, so route labels are hidden.</strong> {(net.error as Error).message}</div>}
@@ -138,10 +143,18 @@ export function ConditionMap() {
               renderPopup={(sec) => <SectionPopup s={sec} onClose={() => chooseSection(null)} onAssess={() => setAssessing(true)} />}
             />
           )}
-          <div className="legend">
-            <strong style={{ color: 'var(--text)' }}>{INDICATORS.find((i) => i.key === ind)!.label}</strong>
-            {legendFor(ind, policy, secs).map((l) => <span key={l.cat}><i style={{ background: colourOfCat(l.cat) }} />{l.label}</span>)}
-            <span><i style={{ background: colourOfCat(null) }} />No survey</span>
+          <div className="map-legend" aria-label={`${INDICATORS.find((i) => i.key === ind)!.label} legend`}>
+            <strong className="map-legend-label">{INDICATORS.find((i) => i.key === ind)!.label}</strong>
+            {legendFor(ind, policy, secs).map((l) => (
+              <span key={l.cat} className="map-legend-item">
+                <i style={{ background: colourOfCat(l.cat) }} />
+                {l.label}
+              </span>
+            ))}
+            <span className="map-legend-item">
+              <i style={{ background: colourOfCat(null) }} />
+              No survey
+            </span>
           </div>
           {openRoad && ind === 'iri' && (
             <RoadProfile routeId={openRoad.routeId} sections={openRoad.sections} policy={policy} selectedId={selId} onSelect={chooseSection} hoverId={hoverId} onHover={setHoverId} />
@@ -272,33 +285,32 @@ function RoadCard({ road, ind, onPick, onClose }: { road: RoadSummary; ind: Indi
           <strong className="mono">{road.routeId}</strong>
           <div className="rc-sub">{road.routeName !== road.routeId ? `${road.routeName} · ` : ''}{road.category} · {fmt(road.lengthKm, 1)} km · {secs.length} sections</div>
         </div>
-        {onClose && <button className="fp-btn" aria-label="Clear road selection" onClick={onClose}>×</button>}
+        {onClose && <button type="button" className="fp-btn" aria-label="Clear road selection" onClick={onClose}>×</button>}
       </div>
       <div className="rc-body">
         {SUMMARY_ROWS.map((r) => {
           const d = distribution(secs, r.key, policy)
-          const cats = catsFor(r.key)
-          const part = shares([...d.km, d.none]) // the five classes, then no record
           return (
-            <div key={r.key} className="rc-item">
-            <button className={`rc-row${ind === r.key ? ' on' : ''}`} aria-pressed={ind === r.key} onClick={() => onPick(r.key)} title="Colour the map by this">
-              <span className="rc-top"><span>{r.title}</span><strong title={headTitle(r.key)}>{headline(r.key)}</strong></span>
-              <span className="rc-bar" role="img" aria-label={`${r.title}: ${cats.map((c) => `${CAT_NAMES[c]} ${fmt(d.km[c], 1)} km`).join(', ')}`}>
-                {cats.map((c) => d.km[c] > 0 && <i key={c} style={{ flexGrow: d.km[c], background: CAT_COLOURS[c] }} />)}
-                {d.none > 0 && <i style={{ flexGrow: d.none, background: NO_DATA_COLOUR }} />}
-              </span>
-              <span className="rc-key">
-                {cats.map((c) => (
-                  <span key={c}><b style={{ background: CAT_COLOURS[c] }} />{CAT_NAMES[c]} {fmt(part[c], 1)}% · {fmt(d.km[c], 1)} km</span>
-                ))}
-                {d.none > 0 && <span><b style={{ background: NO_DATA_COLOUR }} />No record {fmt(part[d.km.length], 1)}% · {fmt(d.none, 1)} km</span>}
-              </span>
-            </button>
-            <button className="rc-open" aria-label={`Open ${r.title} on the Condition summary map`} title="Open this on the Condition summary map"
-              onClick={() => navigate(`/summary?ind=${r.key}${isRoad ? `&road=${encodeURIComponent(road.routeId)}` : ''}`)}>
-              {Icons.open}
-            </button>
-            </div>
+            <IndicatorCard
+              key={r.key}
+              title={r.title}
+              headline={headline(r.key)}
+              headlineTitle={headTitle(r.key)}
+              share={{ cats: catsFor(r.key), km: d.km, none: d.none }}
+              selected={ind === r.key}
+              onSelect={() => onPick(r.key)}
+              action={
+                <button
+                  type="button"
+                  className="indicator-card-open"
+                  aria-label={`Open ${r.title} on the Condition summary map`}
+                  title="Open this on the Condition summary map"
+                  onClick={() => navigate(`/summary?ind=${r.key}${isRoad ? `&road=${encodeURIComponent(road.routeId)}` : ''}`)}
+                >
+                  {Icons.open}
+                </button>
+              }
+            />
           )
         })}
         <p className="rc-note">Select a row to colour the map by it.</p>

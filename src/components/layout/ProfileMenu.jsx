@@ -1,26 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { assetIcons } from "../../assets";
-import { readStoredUser, signInToLrs, signOutOfLrs, watchStoredUser } from "../../features/mapping/services/lrsService";
-
-const ROLE_LABELS = {
-  org_admin: "Administrator",
-  org_publisher: "Publisher",
-  org_user: "User",
-};
-
-function roleLabel(role) {
-  if (!role) return "";
-  return ROLE_LABELS[role] || role.replace(/_/g, " ");
-}
+import { useAuth } from "../../features/auth/AuthContext";
 
 export default function ProfileMenu() {
-  const [user, setUser] = useState(readStoredUser);
+  const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
   const rootRef = useRef(null);
-
-  useEffect(() => watchStoredUser(setUser), []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -38,25 +24,17 @@ export default function ProfileMenu() {
     };
   }, [open]);
 
-  const signIn = async () => {
+  const logOut = async () => {
+    setOpen(false);
     setBusy(true);
-    setNotice("");
     try {
-      await signInToLrs();
-    } catch (error) {
-      setNotice(error.message || "Sign-in was cancelled.");
+      await logout();
     } finally {
       setBusy(false);
     }
   };
 
-  const logOut = async () => {
-    setOpen(false);
-    setNotice("");
-    await signOutOfLrs();
-  };
-
-  const label = user?.fullName || user?.username || "Sign in";
+  const label = user?.full_name || user?.username || "Sign in";
 
   return (
     <div className="profile-menu-root" ref={rootRef}>
@@ -76,7 +54,7 @@ export default function ProfileMenu() {
         <div className="profile-menu" role="dialog" aria-label="Signed-in user">
           {user ? (
             <>
-              <p className="profile-menu-name">{user.fullName || user.username}</p>
+              <p className="profile-menu-name">{user.full_name || user.username}</p>
               <dl>
                 <div>
                   <dt>Username</dt>
@@ -88,26 +66,17 @@ export default function ProfileMenu() {
                     <dd>{user.email}</dd>
                   </div>
                 )}
-                {user.role && (
-                  <div>
-                    <dt>Role</dt>
-                    <dd>{roleLabel(user.role)}</dd>
-                  </div>
-                )}
+                <div>
+                  <dt>Roles</dt>
+                  <dd>{(user.roles || []).join(", ") || "None"}</dd>
+                </div>
               </dl>
               <button type="button" className="profile-logout" onClick={logOut} disabled={busy}>
-                {busy ? "Signing out…" : "Log out"}
+                Log out
               </button>
             </>
           ) : (
-            <>
-              <p className="profile-menu-name">Not signed in</p>
-              <p className="profile-menu-note">Sign in with your portal account. Your name and email stay on this browser.</p>
-              {notice && <p className="profile-menu-note">{notice}</p>}
-              <button type="button" className="profile-logout" onClick={signIn} disabled={busy}>
-                {busy ? "Signing in…" : "Sign in"}
-              </button>
-            </>
+            <p className="profile-menu-name">Not signed in</p>
           )}
         </div>
       )}

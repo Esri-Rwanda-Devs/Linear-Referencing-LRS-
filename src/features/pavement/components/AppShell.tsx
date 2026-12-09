@@ -1,4 +1,6 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { Outlet } from "react-router-dom";
+import { PermissionNav } from "../../auth/Access";
+import { PERMISSIONS } from "../../auth/permissions";
 
 /** A tab marked hidden is left out of the menu; its page and route stay in place. */
 export const TABS: {
@@ -6,26 +8,22 @@ export const TABS: {
   label: string;
   end?: boolean;
   hidden?: boolean;
+  permission: string;
 }[] = [
-  { to: "/", label: "Condition map", end: true },
-  { to: "/summary", label: "Condition summary" },
-  { to: "/needs", label: "Needs" },
-  { to: "/programme", label: "Programme" },
-  { to: "/policy", label: "Policy and costs" },
-  { to: "/inventory", label: "Inventory and outputs" },
+  { to: "/", label: "Condition map", end: true, permission: PERMISSIONS.pmsCondition },
+  { to: "/summary", label: "Condition summary", permission: PERMISSIONS.pmsSummary },
+  { to: "/needs", label: "Needs", permission: PERMISSIONS.pmsNeeds },
+  { to: "/hdm4", label: "HDM-4 priority", permission: PERMISSIONS.pmsHdm },
+  { to: "/programme", label: "Programme", permission: PERMISSIONS.pmsProgramme },
+  { to: "/policy", label: "Policy and costs", permission: PERMISSIONS.pmsPolicy },
+  { to: "/inventory", label: "Inventory and outputs", permission: PERMISSIONS.pmsInventory },
 ];
 
 /** Pavement sections — host app already provides brand, theme, and sign-out. */
 export function AppShell() {
   return (
     <>
-      <nav className="pms-nav" aria-label="Pavement sections">
-        {TABS.filter((t) => !t.hidden).map((t) => (
-          <NavLink key={t.to} to={t.to} end={t.end}>
-            {t.label}
-          </NavLink>
-        ))}
-      </nav>
+      <PermissionNav tabs={TABS} className="pms-nav" label="Pavement sections" />
       <div className="pms-scroll">
         <Outlet />
       </div>

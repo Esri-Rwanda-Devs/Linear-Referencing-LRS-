@@ -5,6 +5,8 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { Permit } from "../../auth/Access";
+import { PERMISSIONS } from "../../auth/permissions";
 import {
   BAND_COLOURS,
   BAND_LABELS,
@@ -470,13 +472,15 @@ export function CapacityAnalysis() {
                 ))}
               </select>
             </label>
-            <button
-              className="btn primary"
-              disabled={!ranked.length}
-              onClick={() => exportCsv(ranked)}
-            >
-              Export CSV
-            </button>
+            <Permit permission={PERMISSIONS.tmsExport}>
+              <button
+                className="btn primary"
+                disabled={!ranked.length}
+                onClick={() => exportCsv(ranked)}
+              >
+                Export CSV
+              </button>
+            </Permit>
           </div>
 
           <section className="card strip-card">

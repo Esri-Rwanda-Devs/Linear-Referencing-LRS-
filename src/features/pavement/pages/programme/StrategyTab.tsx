@@ -1,4 +1,6 @@
 import { useMemo } from 'react'
+import { Permit } from '../../../auth/Access'
+import { PERMISSIONS } from '../../../auth/permissions'
 import { PERIODS } from '../../components/FlowChart'
 import { Icons } from '../../components/Icons'
 import type { Policy } from '../../config/pavement'
@@ -50,7 +52,9 @@ export function StrategyTab({ sections, policy, year, years, onYears, state }: {
       <section className="card table-card">
         <div className="card-head">
           <h3>Budget levels compared · year {years}</h3>
-          <button className="btn sm primary map-btn" onClick={exportStrategy}>{Icons.download}Export CSV</button>
+          <Permit permission={PERMISSIONS.pmsExport}>
+            <button className="btn sm primary map-btn" onClick={exportStrategy}>{Icons.download}Export CSV</button>
+          </Permit>
         </div>
         <div className="table-scroll">
           <table className="data">

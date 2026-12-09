@@ -14,3 +14,5 @@ The map viewer item `44f8c12876dc4751b3ec8c4116c4202f` requires a portal sign-in
 npm install
 npm run dev
 ```
+
+RAMS implementation checklist (what is working in this app): [docs/RAMS-roadmap-status.md](docs/RAMS-roadmap-status.md).

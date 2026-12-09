@@ -530,7 +530,20 @@
   font-size: 12px;
   background: var(--color-surface-muted);
 }
-.rr-proof-list a { color: var(--color-link); font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr-proof-list a,
+.rr-proof-list button.rr-proof-link {
+  color: var(--color-link);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
 .rr-proof-list em { color: var(--color-text-muted); font-style: normal; }
 .rr-proof-remove {
   border: 0;

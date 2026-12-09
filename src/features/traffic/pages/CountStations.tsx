@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Permit } from '../../auth/Access'
+import { PERMISSIONS } from '../../auth/permissions'
 import { useQuery } from '@tanstack/react-query'
 import { BAND_COLOURS, BAND_STATUS, type VcBand } from '../config/parameters'
 import { Autocomplete, type AutoOption } from '../components/Autocomplete'
@@ -196,7 +198,9 @@ export function CountStations() {
           <h1>Congestion at count stations</h1>
         </div>
         <div className="actions">
-          <button className="btn primary" disabled={!rows.length} onClick={() => exportCsv(rows, year)}>Export CSV</button>
+          <Permit permission={PERMISSIONS.tmsExport}>
+            <button className="btn primary" disabled={!rows.length} onClick={() => exportCsv(rows, year)}>Export CSV</button>
+          </Permit>
         </div>
       </div>
 

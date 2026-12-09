@@ -32,7 +32,7 @@ export function Login() {
           <span>RAMS <small>· Pavement Management</small></span>
         </div>
         <h1>Sign in</h1>
-        <p className="login-sub">Use your ArcGIS portal account.</p>
+        <p className="login-sub">Use your RRMS account.</p>
 
         {error && <div className="error-box" role="alert">{error}</div>}
 

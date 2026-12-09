@@ -2,14 +2,12 @@ import {
   ACCIDENT_WINDOW_DAYS,
   ADMIN,
   DRAINAGE_FIELDS,
-  EDIT_ROLE_PATTERN,
   LRS,
   LRS_LAYER_DEFS,
   PAVEMENT_CATEGORY,
   PAVEMENT_FIELDS as PAVEMENT_FIELD_SPECS,
   PAVEMENT_LAYER_ID,
   PAVED_TYPE_SHADES,
-  PORTAL,
   SNAP_METERS,
   VALUE_COLORS,
   VILLAGE_BOUNDARY,
@@ -25,6 +23,7 @@ import {
   sliceVertices,
   toLonLat,
 } from "../../analysis/utils/geometry";
+import { authFetch } from "../../auth/session";
 
 const ROUTE_FIELDS = [
   "routeid",
@@ -96,8 +95,7 @@ const GUID =
   /^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$/i;
 
 let session = null;
-// Hard gate: app chrome stays behind LoginGate until a portal credential succeeds.
-let loginRequired = true;
+let loginRequired = false;
 const USER_STORE = "rwanda-lrs-user";
 const userListeners = new Set();
 const loginListeners = new Set();
@@ -116,19 +114,11 @@ export function watchLoginRequired(listener) {
   return () => loginListeners.delete(listener);
 }
 
-/** True when the stored portal role is allowed to edit LRS features. */
-export function userCanEdit(user = readStoredUser()) {
-  const role = String(user?.role || "").trim();
-  return Boolean(role) && EDIT_ROLE_PATTERN.test(role);
+export function userCanEdit() {
+  return true;
 }
 
-export function assertCanEdit() {
-  if (!userCanEdit()) {
-    throw new Error(
-      "Your portal account cannot edit LRS features. Ask an administrator for an editor or publisher role.",
-    );
-  }
-}
+export function assertCanEdit() {}
 
 export function readStoredUser() {
   try {
@@ -172,6 +162,7 @@ export function watchStoredUser(listener) {
 
 export async function signOutOfLrs() {
   session = null;
+  sessionExpires = 0;
   try {
     localStorage.removeItem(USER_STORE);
   } catch {
@@ -244,37 +235,68 @@ function installDevProxyRewrite() {
 
 installDevProxyRewrite();
 
-export function signInToLrs() {
-  if (!session) {
-    session = (async () => {
-      const [Portal, IdentityManager] = await loadModules([
-        "esri/portal/Portal",
-        "esri/identity/IdentityManager",
-      ]);
-      const portal = new Portal({ url: PORTAL });
-      portal.authMode = "immediate";
-      await portal.load();
-      const credential = await IdentityManager.getCredential(LRS);
-      const account = portal.user;
-      const profile = rememberUser({
-        username: account?.username || credential.userId || "",
-        fullName:
-          account?.fullName || account?.username || credential.userId || "",
-        email: account?.email || "",
-        role: account?.role || "",
-      });
-      return {
-        token: credential.token,
-        user: profile?.username || "",
-        profile,
-      };
-    })().catch((error) => {
-      session = null;
-      throw error;
-    });
+let sessionExpires = 0;
+
+async function fetchGisToken() {
+  const response = await authFetch("/api/v1/gis/token");
+  if (!response.ok) {
+    throw new Error(
+      response.status === 401
+        ? "Sign in to load the map."
+        : "The map service is not signed in.",
+    );
   }
+  return response.json();
+}
+
+/** Get the map token from the API (which signs in to the portal) and register it with ArcGIS. */
+export function signInToLrs() {
+  if (session && Date.now() < sessionExpires - 5 * 60 * 1000) return session;
+  session = (async () => {
+    const data = await fetchGisToken();
+    sessionExpires = Number(data.expires) || Date.now() + 30 * 60 * 1000;
+    try {
+      const [IdentityManager] = await loadModules(["esri/identity/IdentityManager"]);
+      [data.server, `${REMOTE}/server`, data.portal].filter(Boolean).forEach((server) => {
+        IdentityManager.registerToken({
+          server,
+          token: data.token,
+          expires: sessionExpires,
+          ssl: true,
+        });
+      });
+    } catch {
+      // REST calls below still send the token directly.
+    }
+    return { token: data.token, user: "", profile: null };
+  })().catch((error) => {
+    session = null;
+    sessionExpires = 0;
+    throw error;
+  });
   return session;
 }
+
+/** Stop the ArcGIS API from opening its portal sign-in dialog. */
+export function refusePortalDialog() {
+  return loadModules(["esri/identity/IdentityManager"])
+    .then(([IdentityManager]) => {
+      if (IdentityManager.__lrsPortalBlocked) return;
+      IdentityManager.__lrsPortalBlocked = true;
+      const closeDialog = (event) => {
+        try {
+          event?.dialog?.destroy?.();
+          event?.dialog?.close?.();
+        } catch {
+          // The dialog is already gone.
+        }
+      };
+      IdentityManager.on("dialog-create", closeDialog);
+    })
+    .catch(() => {});
+}
+
+refusePortalDialog();
 
 /** Authenticated ArcGIS REST call — token goes in the POST body, never the URL. */
 async function portalPost(url, params = {}, options = {}) {
@@ -442,9 +464,9 @@ function layerOf(def) {
     layerPromises.set(
       def.id,
       fetchLayerOnce(def)
-        .catch((error) => {
-          console.error(def.title, error);
-          failedLayers.add(def.title);
+      .catch((error) => {
+        console.error(def.title, error);
+        failedLayers.add(def.title);
           return {
             id: def.id,
             name: def.title,
@@ -457,10 +479,10 @@ function layerOf(def) {
             toField: null,
             def,
           };
-        })
-        .then((layer) => {
-          publishLayer(layer);
-          return layer;
+      })
+      .then((layer) => {
+        publishLayer(layer);
+        return layer;
         }),
     );
   }
@@ -501,8 +523,8 @@ async function queryFeatures(layerId, params, attempts = 4, service = LRS) {
             `${service}/${layerId}/query`,
             params,
           );
-          if (!response.ok) throw new Error(`Query failed ${response.status}`);
-          return response.json();
+        if (!response.ok) throw new Error(`Query failed ${response.status}`);
+        return response.json();
         },
         layerId === ROAD_ID ? 1 : 0,
       );
@@ -2187,12 +2209,12 @@ export async function adminAt(longitude, latitude) {
         y: latitude,
         spatialReference: { wkid: 4326 },
       }),
-      geometryType: "esriGeometryPoint",
-      inSR: "4326",
-      spatialRel: "esriSpatialRelIntersects",
-      outFields: "province,district,sector,cell,village",
-      returnGeometry: "false",
-      resultRecordCount: "1",
+    geometryType: "esriGeometryPoint",
+    inSR: "4326",
+    spatialRel: "esriSpatialRelIntersects",
+    outFields: "province,district,sector,cell,village",
+    returnGeometry: "false",
+    resultRecordCount: "1",
     },
     2,
     ADMIN,
@@ -2216,10 +2238,10 @@ export async function loadFeature(def, oid) {
   const data = await queryFeatures(
     def.id,
     {
-      where: `${oidField} = ${Number(oid)}`,
-      outFields: "*",
-      returnGeometry: "true",
-      outSR: "4326",
+    where: `${oidField} = ${Number(oid)}`,
+    outFields: "*",
+    returnGeometry: "true",
+    outSR: "4326",
     },
     2,
     service,
@@ -2234,7 +2256,7 @@ function editPayloadSummary(payload) {
       const features = JSON.parse(value);
       summary[key] = (Array.isArray(features) ? features : [features]).map(
         (feature) => ({
-          attributes: feature.attributes || null,
+        attributes: feature.attributes || null,
           geometry: !feature.geometry
             ? null
             : feature.geometry.x != null
@@ -2624,11 +2646,11 @@ export async function loadRoute(routeId) {
   if (!routeField) throw new Error("Road Network has no route id field");
   const features = (
     await queryPages(ROAD_ID, {
-      where: whereEquals(routeField, routeId, routeType),
-      outFields: "*",
-      returnGeometry: "true",
-      returnTrueCurves: "true",
-      resultRecordCount: "200",
+    where: whereEquals(routeField, routeId, routeType),
+    outFields: "*",
+    returnGeometry: "true",
+    returnTrueCurves: "true",
+    resultRecordCount: "200",
     })
   ).filter(hasGeometry);
   if (!features.length)
@@ -2695,7 +2717,7 @@ function routeIds(route) {
   return [
     ...new Set(
       [route.id, route.trajectory, route.code]
-        .map((value) => String(value ?? "").trim())
+    .map((value) => String(value ?? "").trim())
         .filter((value) => value && value !== "Road Network"),
     ),
   ];
@@ -2773,8 +2795,8 @@ export async function featuresForRoute(def, route) {
     const extra = await queryPages(
       def.id,
       {
-        ...geometry,
-        where: "1=1",
+      ...geometry,
+      where: "1=1",
         geometry: JSON.stringify({
           xmin: box.minX,
           ymin: box.minY,
@@ -2782,9 +2804,9 @@ export async function featuresForRoute(def, route) {
           ymax: box.maxY,
           spatialReference: { wkid: 4326 },
         }),
-        geometryType: "esriGeometryEnvelope",
-        inSR: "4326",
-        spatialRel: "esriSpatialRelIntersects",
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
       },
       2,
       service,
@@ -2807,8 +2829,8 @@ export async function featuresForRoute(def, route) {
       await queryPages(
         def.id,
         {
-          ...geometry,
-          where: "1=1",
+      ...geometry,
+      where: "1=1",
           geometry: JSON.stringify({
             xmin: box.minX,
             ymin: box.minY,
@@ -2816,9 +2838,9 @@ export async function featuresForRoute(def, route) {
             ymax: box.maxY,
             spatialReference: { wkid: 4326 },
           }),
-          geometryType: "esriGeometryEnvelope",
-          inSR: "4326",
-          spatialRel: "esriSpatialRelIntersects",
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
         },
         3,
         service,
@@ -2839,8 +2861,8 @@ export async function featuresForRoute(def, route) {
       await queryPages(
         def.id,
         {
-          ...geometry,
-          where: "1=1",
+      ...geometry,
+      where: "1=1",
           geometry: JSON.stringify({
             xmin: box.minX,
             ymin: box.minY,
@@ -2848,9 +2870,9 @@ export async function featuresForRoute(def, route) {
             ymax: box.maxY,
             spatialReference: { wkid: 4326 },
           }),
-          geometryType: "esriGeometryEnvelope",
-          inSR: "4326",
-          spatialRel: "esriSpatialRelIntersects",
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
         },
         2,
         service,
@@ -2870,8 +2892,8 @@ export async function loadEvents(route) {
   const layers = await Promise.all(
     defs.map((def) =>
       featuresForRoute(def, route).catch((error) => {
-        console.error(def.title, error);
-        failedLayers.add(def.title);
+    console.error(def.title, error);
+    failedLayers.add(def.title);
         return {
           id: def.id,
           name: def.title,
@@ -2892,7 +2914,7 @@ export async function loadEvents(route) {
     features.forEach((feature, index) => {
       const name =
         layer.id === 14
-          ? String(maxSpeedValue(feature.attributes))
+        ? String(maxSpeedValue(feature.attributes))
           : layer.id === 3
             ? carriagewayType(feature.attributes) || "Carriageway"
             : layer.id === 20
@@ -3504,7 +3526,7 @@ export function loadAccidentHotspots({ refresh = false } = {}) {
     const candidates = [...byRoute.values()].filter(
       (entry) => entry.items.length >= 5,
     );
-    const spans = [];
+  const spans = [];
     const hiddenOids = [];
     const work = async (entry) => {
       let route;
@@ -3688,14 +3710,14 @@ export function summariseSegment(events, from, to) {
         (sum, value) => sum + value,
         0,
       );
-      const values = [...layer.byName.entries()]
+    const values = [...layer.byName.entries()]
         .map(([name, value]) => ({
           name,
           km: value,
           share: coveredKm ? value / coveredKm : 0,
           color: layer.colors?.get(name) || layer.color,
         }))
-        .sort((a, b) => b.km - a.km);
+      .sort((a, b) => b.km - a.km);
       return {
         layerId: layer.layerId,
         title: layer.title,

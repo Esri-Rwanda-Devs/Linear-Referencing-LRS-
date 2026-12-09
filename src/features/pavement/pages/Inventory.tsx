@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { Permit } from '../../auth/Access'
+import { PERMISSIONS } from '../../auth/permissions'
 import { DataNotice, PageHead, YearSelect } from '../components/Common'
 import { MEASURE_LABEL, byRoad, measureFor, needsFor, plan, remainingLife, sectionLabel, type Section } from '../lib/pavement'
 import { downloadCsv, fmt, range } from '../lib/format'
@@ -101,7 +103,9 @@ export function Inventory() {
         <section className="card">
           <h3>HDM4 conversion</h3>
           <p className="muted-note">Packs the pavement data held here as a CSV for HDM4. The road location, unpaved and traffic sources are not connected, so only the Pavement Management layer is included.</p>
-          <button className="btn primary" onClick={hdm4} disabled={secs.length === 0}>Export for HDM4 ({fmt(secs.length)} sections)</button>
+          <Permit permission={PERMISSIONS.pmsExport}>
+            <button className="btn primary" onClick={hdm4} disabled={secs.length === 0}>Export for HDM4 ({fmt(secs.length)} sections)</button>
+          </Permit>
         </section>
 
         <section className="card">
@@ -109,7 +113,7 @@ export function Inventory() {
           <p className="muted-note">Produce results from any module as CSV.</p>
           <ul className="outputs">
             {outputs.map((o) => (
-              <li key={o.n}><div><strong>{o.n}</strong><small>{o.m}</small></div><button className="btn sm" onClick={o.run} disabled={secs.length === 0}>Generate</button></li>
+              <li key={o.n}><div><strong>{o.n}</strong><small>{o.m}</small></div><Permit permission={PERMISSIONS.pmsExport}><button className="btn sm" onClick={o.run} disabled={secs.length === 0}>Generate</button></Permit></li>
             ))}
           </ul>
           <p className="muted-note">The final priority list is exported from the Programme screen once projects are confirmed.</p>

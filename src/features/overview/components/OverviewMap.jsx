@@ -29,6 +29,7 @@ import {
   loadFeature,
   loadPavementRoad,
   overviewWhere,
+  refusePortalDialog,
   signInToLrs,
 } from "../../mapping/services/lrsService";
 
@@ -489,7 +490,6 @@ export default function OverviewMap({
     (async () => {
       try {
         const [
-          { token },
           fields,
           [
             Map,
@@ -502,8 +502,8 @@ export default function OverviewMap({
             FeatureFilter,
             BasemapToggle,
           ],
+          { token },
         ] = await Promise.all([
-          signInToLrs(),
           loadOverviewFields(),
           loadModules([
             "esri/Map",
@@ -516,8 +516,10 @@ export default function OverviewMap({
             "esri/layers/support/FeatureFilter",
             "esri/widgets/BasemapToggle",
           ]),
+          signInToLrs().catch(() => ({ token: "" })),
         ]);
         if (dead || !host.current) return;
+        refusePortalDialog();
         fieldsRef.current = fields || {};
         FeatureFilterRef.current = FeatureFilter;
         PolygonRef.current = Polygon;
@@ -531,9 +533,9 @@ export default function OverviewMap({
             const spec = fields?.[def.id];
             const layer = new FeatureLayer({
               url: `${def.service || LRS}/${def.id}`,
+              customParameters: token ? { token } : undefined,
               id: `overview-${def.id}`,
               title: def.title,
-              customParameters: token ? { token } : undefined,
               opacity: def.kind === "line" ? 0.88 : 0.95,
               visible:
                 def.kind !== "point" ||
@@ -560,9 +562,9 @@ export default function OverviewMap({
           });
         const districtLayer = new FeatureLayer({
           url: `${ADMIN}/1`,
+          customParameters: token ? { token } : undefined,
           id: "overview-districts",
           title: "District boundaries",
-          customParameters: token ? { token } : undefined,
           opacity: 0.55,
           // District boundaries are never drawn; the layer only serves area filters.
           visible: false,

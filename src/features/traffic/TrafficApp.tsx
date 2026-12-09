@@ -1,5 +1,7 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { RequirePermission } from '../auth/Access'
+import { PERMISSIONS } from '../auth/permissions'
 import { AppShell } from './components/AppShell'
 import { NetworkMap } from './pages/NetworkMap'
 import { CapacityAnalysis } from './pages/CapacityAnalysis'
@@ -21,10 +23,10 @@ export default function TrafficApp() {
         <MemoryRouter>
           <Routes>
             <Route element={<AppShell />}>
-              <Route index element={<NetworkMap />} />
-              <Route path="stations" element={<CountStations />} />
-              <Route path="capacity" element={<CapacityAnalysis />} />
-              <Route path="import" element={<ImportValidation />} />
+              <Route index element={<RequirePermission permission={PERMISSIONS.tmsNetwork} name="Network map"><NetworkMap /></RequirePermission>} />
+              <Route path="stations" element={<RequirePermission permission={PERMISSIONS.tmsStations} name="Count stations"><CountStations /></RequirePermission>} />
+              <Route path="capacity" element={<RequirePermission permission={PERMISSIONS.tmsCapacity} name="Capacity analysis"><CapacityAnalysis /></RequirePermission>} />
+              <Route path="import" element={<RequirePermission permission={PERMISSIONS.tmsImport} name="Import and validation"><ImportValidation /></RequirePermission>} />
               <Route path="growth" element={<GrowthLoading />} />
               <Route path="*" element={<ComingSoon />} />
             </Route>

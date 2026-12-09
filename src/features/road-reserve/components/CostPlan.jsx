@@ -11,6 +11,7 @@ import {
   pointInRing,
 } from "../../cost/utils/corridor";
 import Modal from "./Modal";
+import { isUuid } from "../rrmsApi";
 import "./RoadReserve.css";
 import { assetIcons } from "../../../assets";
 const SECTIONS = [
@@ -110,48 +111,31 @@ function proofMimeFromBytes(bytes) {
   return "";
 }
 
-const readProofFile = (file) =>
-  new Promise((resolve, reject) => {
-    if (!file) {
-      reject(new Error("No file selected."));
-      return;
-    }
-    if (file.size > PROOF_MAX_BYTES) {
-      reject(new Error("Each proof file must be 1.5 MB or smaller."));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const buffer = reader.result;
-      if (!(buffer instanceof ArrayBuffer)) {
-        reject(new Error("Could not read that file."));
-        return;
-      }
-      const bytes = new Uint8Array(buffer);
-      const mime = proofMimeFromBytes(bytes);
-      if (!PROOF_TYPES.includes(mime)) {
-        reject(new Error("Use a PDF or image file (JPG, PNG, WebP, GIF)."));
-        return;
-      }
-      let binary = "";
-      const chunk = 0x8000;
-      for (let i = 0; i < bytes.length; i += chunk) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-      }
-      const dataUrl = `data:${mime};base64,${btoa(binary)}`;
-      resolve({
-        id: `proof-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        name: file.name,
-        mime,
-        size: file.size,
-        // Kept in memory for this session only — App never writes data URLs to localStorage.
-        dataUrl,
-        at: new Date().toISOString(),
-      });
-    };
-    reader.onerror = () => reject(new Error("Could not read that file."));
-    reader.readAsArrayBuffer(file);
-  });
+const readProofFile = async (file) => {
+  if (!file) throw new Error("No file selected.");
+  if (file.size > PROOF_MAX_BYTES) {
+    throw new Error("Each proof file must be 1.5 MB or smaller.");
+  }
+  let buffer;
+  try {
+    buffer = await file.arrayBuffer();
+  } catch {
+    throw new Error("Could not read that file.");
+  }
+  const bytes = new Uint8Array(buffer);
+  const mime = proofMimeFromBytes(bytes);
+  if (!PROOF_TYPES.includes(mime)) {
+    throw new Error("Use a PDF or image file (JPG, PNG, WebP, GIF).");
+  }
+  return {
+    id: `proof-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: file.name,
+    mime,
+    size: file.size,
+    file,
+    at: new Date().toISOString(),
+  };
+};
 function StatusProofModal({
   open,
   parcelLabel,
@@ -406,9 +390,12 @@ function metric(option, key) {
   const report = option.report || {};
   if (key === "length") return Number(report.lengthM) || 0;
   if (key === "area") return Number(report.corridorSqm) || 0;
-  if (key === "parcels") return report.parcels?.length || 0;
-  if (key === "buildings") return report.buildings?.length || 0;
-  if (key === "rivers") return report.rivers ? report.rivers.length : null;
+  if (key === "parcels") return report.parcelCount ?? report.parcels?.length ?? 0;
+  if (key === "buildings") return report.buildingCount ?? report.buildings?.length ?? 0;
+  if (key === "rivers") {
+    if (report.riverCount != null) return report.riverCount;
+    return report.rivers ? report.rivers.length : null;
+  }
   if (key === "land") return Number(report.landCost) || 0;
   if (key === "buildingCost") return Number(report.buildingCost) || 0;
   return Number(report.totalCost) || 0;
@@ -442,6 +429,7 @@ function ScenarioMenu({
   onShow,
   onShowAll,
   onRemove,
+  canDelete = false,
 }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
@@ -524,6 +512,7 @@ function ScenarioMenu({
               <button
                 type="button"
                 className="drop"
+                hidden={!canDelete}
                 aria-label={`Delete ${option.label}`}
                 onPointerDown={(event) => {
                   event.preventDefault();
@@ -1175,6 +1164,20 @@ export default function CostPlan({
   riversOn,
   buildingsOn,
   onShowParcel,
+  access = {
+    read: false,
+    writeProject: false,
+    writeScenario: false,
+    status: false,
+    deleteProof: false,
+    ratesRead: false,
+    ratesWrite: false,
+    exportReport: false,
+    owners: false,
+  },
+  onOpenProof,
+  onExportServer,
+  onRecalculate,
 }) {
   const points = vertices?.length || 0;
   const [filter, setFilter] = useState("All");
@@ -1199,13 +1202,15 @@ export default function CostPlan({
     [source?.buildings],
   );
   const sourceParcels = parcels;
+  const statusOf = (parcel) =>
+    parcel?.status || parcelStatus[parcel?.key] || "Identified";
   const selected =
     sourceParcels.find((parcel) => parcel.key === selectedKey) ||
     sourceParcels[0];
   const counts = useMemo(() => {
     const tally = Object.fromEntries(PIPELINE.map((status) => [status, 0]));
     sourceParcels.forEach((parcel) => {
-      const status = parcelStatus[parcel.key] || "Identified";
+      const status = statusOf(parcel);
       if (tally[status] != null) tally[status] += 1;
     });
     return tally;
@@ -1337,20 +1342,27 @@ export default function CostPlan({
     setProjectDraft("");
     setProjectNameError("");
   };
-  const createProject = () => {
+  const createProject = async () => {
     const name = projectDraft.trim();
     if (!name) return;
+    if (!access.writeProject) {
+      setProjectNameError("You do not have permission to create a project.");
+      return;
+    }
     if ((projects || []).some((project) => sameLabel(project.name, name))) {
       setProjectNameError("Two projects cannot have the same name.");
       return;
     }
-    if (projectId) onSelectProject("");
-    const created = onCreateProject(name);
-    if (created === false) {
-      setProjectNameError("Two projects cannot have the same name.");
-      return;
+    try {
+      const created = await onCreateProject(name);
+      if (created === false) {
+        setProjectNameError("Two projects cannot have the same name.");
+        return;
+      }
+      closeProject();
+    } catch (error) {
+      setProjectNameError(error.message || "Could not create the project.");
     }
-    closeProject();
   };
   const askToSave = () => {
     setScenarioName(
@@ -1360,8 +1372,12 @@ export default function CostPlan({
     setSaveOpen(true);
   };
   const finishLine = () => onFinish();
-  const confirmSave = () => {
+  const confirmSave = async () => {
     if (!projectId || full || busy || !ready || report?.error) return;
+    if (!access.writeScenario) {
+      setScenarioNameError("You do not have permission to save a scenario.");
+      return;
+    }
     const label = scenarioName.trim() || `Scenario ${letterOf(options.length)}`;
     if ((options || []).some((option) => sameLabel(option.label, label))) {
       setScenarioNameError(
@@ -1369,21 +1385,30 @@ export default function CostPlan({
       );
       return;
     }
-    const kept = onKeep(label);
-    if (kept === false) {
-      setScenarioNameError(
-        "Two scenarios in this project cannot have the same name.",
-      );
-      return;
+    try {
+      const kept = await onKeep(label);
+      if (kept === false) {
+        setScenarioNameError(
+          "Two scenarios in this project cannot have the same name.",
+        );
+        return;
+      }
+      setScenarioName("");
+      setScenarioNameError("");
+      setSaveOpen(false);
+    } catch (error) {
+      setScenarioNameError(error.message || "Could not save the scenario.");
     }
-    setScenarioName("");
-    setScenarioNameError("");
-    setSaveOpen(false);
   };
-  const commitScenarioRename = (id, nextLabel, input) => {
+  const commitScenarioRename = async (id, nextLabel, input) => {
     const label = String(nextLabel || "").trim();
     const current = (options || []).find((option) => option.id === id);
     if (!current) return;
+    if (!access.writeScenario) {
+      if (input) input.value = current.label || "";
+      setRenameError("You do not have permission to rename a scenario.");
+      return;
+    }
     if (!label) {
       if (input) input.value = current.label || "";
       setRenameError("Scenario name cannot be empty.");
@@ -1404,7 +1429,7 @@ export default function CostPlan({
       setRenameError("");
       return;
     }
-    const renamed = onRename?.(id, label);
+    const renamed = await onRename?.(id, label);
     if (renamed === false) {
       if (input) input.value = current.label || "";
       setRenameError(
@@ -1414,7 +1439,20 @@ export default function CostPlan({
     }
     setRenameError("");
   };
-  const exportCurrent = () => {
+  const exportCurrent = async () => {
+    if (!access.exportReport) {
+      onExportFail?.("You do not have permission to export reports.");
+      return;
+    }
+    const scenarioId = (options.find((option) => option.id === activeId) || options[0])?.id;
+    if (onExportServer && isUuid(scenarioId)) {
+      try {
+        await onExportServer(scenarioId);
+      } catch (error) {
+        onExportFail?.(error.message || "Could not export Excel.");
+      }
+      return;
+    }
     const item = ready ? report : options[0]?.report;
     if (!item) return;
     try {
@@ -1429,7 +1467,9 @@ export default function CostPlan({
     setStatusProofError("");
   };
   const requestStatusChange = (key, status) => {
-    const current = parcelStatus[key] || "Identified";
+    if (!access.status) return;
+    const host = sourceParcels.find((parcel) => parcel.key === key);
+    const current = host?.status || parcelStatus[key] || "Identified";
     if (!key || status === current) return;
     setStatusDraft({ key, status });
     setStatusProofs([]);
@@ -1448,7 +1488,7 @@ export default function CostPlan({
       setStatusProofs([]);
     }
   };
-  const confirmStatusChange = () => {
+  const confirmStatusChange = async () => {
     if (!statusDraft) return;
     if (PROOF_STATUSES.has(statusDraft.status) && statusProofs.length === 0) {
       setStatusProofError(
@@ -1456,10 +1496,18 @@ export default function CostPlan({
       );
       return;
     }
-    onParcelStatus?.(statusDraft.key, statusDraft.status, statusProofs);
-    closeStatusProof();
+    try {
+      await onParcelStatus?.(statusDraft.key, statusDraft.status, statusProofs);
+      closeStatusProof();
+    } catch (error) {
+      setStatusProofError(error.message || "Could not save the status.");
+    }
   };
-  const selectedProofs = selected ? parcelProofs?.[selected.key] || [] : [];
+  const selectedProofs = selected
+    ? selected.proofs?.length
+      ? selected.proofs
+      : parcelProofs?.[selected.key] || []
+    : [];
   const alignment =
     options.find((option) => option.id === activeId)?.vertices ||
     vertices ||
@@ -1467,7 +1515,7 @@ export default function CostPlan({
   const registerRows = useMemo(() => {
     const wanted = registerQuery.trim().toLowerCase();
     return sourceParcels.filter((parcel) => {
-      if (!matchesFilter(parcelStatus[parcel.key], filter)) return false;
+      if (!matchesFilter(statusOf(parcel), filter)) return false;
       if (!wanted) return true;
       const hay = [
         parcelCode(parcel),
@@ -1523,7 +1571,7 @@ export default function CostPlan({
       <header className="rr-nav">
         <div className="rr-brand">Road Reserve Management System</div>
         <nav className="rr-tabs" aria-label="Road reserve">
-          {SECTIONS.map(([id, label]) => (
+          {SECTIONS.filter(([id]) => id !== "rates" || access.ratesRead).map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -1556,10 +1604,12 @@ export default function CostPlan({
                 onShow={onShowOption}
                 onShowAll={onShowAll}
                 onRemove={onRemoveOption}
+                canDelete={access.writeScenario}
               />
               <button
                 type="button"
                 className="rr-btn solid"
+                disabled={!access.writeProject}
                 onClick={() => {
                   setProjectNameError("");
                   setProjectOpen(true);
@@ -1572,7 +1622,7 @@ export default function CostPlan({
               <button
                 type="button"
                 className="export-excel"
-                disabled={!ready && options.length === 0}
+                disabled={(!ready && options.length === 0) || !access.exportReport}
                 onClick={exportCurrent}
               >
                 <assetIcons.ExcelLogo
@@ -1584,7 +1634,7 @@ export default function CostPlan({
               <button
                 type="button"
                 className="print-pdf"
-                disabled={!ready && options.length === 0}
+                disabled={(!ready && options.length === 0) || !access.exportReport}
                 onClick={() =>
                   printComparison(
                     options.length
@@ -1777,6 +1827,7 @@ export default function CostPlan({
                       type="button"
                       className="rr-scenario-drop"
                       aria-label={`Delete ${option.label}`}
+                      hidden={!access.writeScenario}
                       onClick={() => onRemoveOption(option.id)}
                     >
                       Delete
@@ -1992,7 +2043,7 @@ export default function CostPlan({
                         <th></th>
                       </tr>
                     </thead>
-                    <tbody>
+        <tbody>
                       {!ready && (
                         <tr>
                           <td colSpan={9}>
@@ -2048,7 +2099,7 @@ export default function CostPlan({
                             <td>
                               {hasBuilding(parcel, buildings) ? "Yes" : "No"}
                             </td>
-                            <td>{parcelStatus[parcel.key] || "Not started"}</td>
+                            <td>{statusOf(parcel)}</td>
                             <td>
                               <button
                                 type="button"
@@ -2065,8 +2116,8 @@ export default function CostPlan({
                           </tr>
                         );
                       })}
-                    </tbody>
-                  </table>
+        </tbody>
+      </table>
                   <Pager
                     page={parcelAt}
                     pages={parcelPages}
@@ -2102,7 +2153,7 @@ export default function CostPlan({
                             <th>Price of affected</th>
                           </tr>
                         </thead>
-                        <tbody>
+        <tbody>
                           {buildingRows.map((building) => {
                             const host = focusedParcel;
                             const rate =
@@ -2145,8 +2196,8 @@ export default function CostPlan({
                               </tr>
                             );
                           })}
-                        </tbody>
-                      </table>
+        </tbody>
+      </table>
                       <Pager
                         page={buildingAt}
                         pages={buildingPages}
@@ -2202,7 +2253,7 @@ export default function CostPlan({
               <button
                 type="button"
                 className="export-excel"
-                disabled={!sourceParcels.length}
+                disabled={!sourceParcels.length || !access.exportReport}
                 onClick={exportCurrent}
               >
                 <assetIcons.ExcelLogo
@@ -2268,8 +2319,8 @@ export default function CostPlan({
                   </div>
                 </div>
                 <table className="rr-table">
-                  <thead>
-                    <tr>
+        <thead>
+          <tr>
                       <th>Parcel ID</th>
                       <th>Owner</th>
                       <th>Village</th>
@@ -2281,9 +2332,9 @@ export default function CostPlan({
                       <th>Date paid</th>
                       <th>Date moved</th>
                       <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+          </tr>
+        </thead>
+        <tbody>
                     {registerSlice.map((parcel) => {
                       const buildingCost = (source?.buildings || [])
                         .filter((building) =>
@@ -2337,15 +2388,15 @@ export default function CostPlan({
                           <td>—</td>
                           <td>
                             <span
-                              className={`rr-badge ${statusClass(parcelStatus[parcel.key])}`}
+                              className={`rr-badge ${statusClass(statusOf(parcel))}`}
                             >
-                              {parcelStatus[parcel.key] || "Identified"}
-                              {(parcelProofs?.[parcel.key] || []).length
-                                ? ` · ${(parcelProofs[parcel.key] || []).length} proof`
+                              {statusOf(parcel)}
+                              {(parcel.proofs?.length || parcelProofs?.[parcel.key]?.length || 0)
+                                ? ` · ${parcel.proofs?.length || parcelProofs[parcel.key].length} proof`
                                 : ""}
                             </span>
                           </td>
-                        </tr>
+            </tr>
                       );
                     })}
                     {registerRows.length === 0 && (
@@ -2357,8 +2408,8 @@ export default function CostPlan({
                         </td>
                       </tr>
                     )}
-                  </tbody>
-                </table>
+        </tbody>
+      </table>
                 <div className="rr-register-foot">
                   <span>
                     Showing{" "}
@@ -2395,9 +2446,9 @@ export default function CostPlan({
                       <span className="rr-register-id">
                         <b>{parcelCode(selected)}</b>
                         <span
-                          className={`rr-badge ${statusClass(parcelStatus[selected.key])}`}
+                          className={`rr-badge ${statusClass(statusOf(selected))}`}
                         >
-                          {parcelStatus[selected.key] || "Identified"}
+                          {statusOf(selected)}
                         </span>
                       </span>
                       <button
@@ -2473,6 +2524,14 @@ export default function CostPlan({
                       <span>Area inside reserve</span>
                       <b>{formatSqm(selected.sqm)}</b>
                     </p>
+                    {access.owners && (selected.ownerName || selected.ownerPhone) ? (
+                      <p>
+                        <span>Owner</span>
+                        <b>
+                          {[selected.ownerName, selected.ownerPhone].filter(Boolean).join(" · ")}
+                        </b>
+                      </p>
+                    ) : null}
                     <p>
                       <span>Land taken Cost</span>
                       <b>
@@ -2509,7 +2568,8 @@ export default function CostPlan({
                     <label className="stack">
                       Payment status
                       <select
-                        value={parcelStatus[selected.key] || "Identified"}
+                        value={statusOf(selected)}
+                        disabled={!access.status}
                         onChange={(event) =>
                           requestStatusChange(selected.key, event.target.value)
                         }
@@ -2531,18 +2591,29 @@ export default function CostPlan({
                         <ul className="rr-proof-list">
                           {selectedProofs.map((proof) => (
                             <li key={proof.id}>
-                              <a
-                                href={proof.dataUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                download={proof.name}
-                              >
-                                {proof.name}
-                              </a>
+                              {proof.dataUrl ? (
+                                <a
+                                  href={proof.dataUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  download={proof.name}
+                                >
+                                  {proof.name}
+                                </a>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="rr-proof-link"
+                                  onClick={() => onOpenProof?.(proof)}
+                                >
+                                  {proof.name}
+                                </button>
+                              )}
                               <em>{proof.status}</em>
                               <button
                                 type="button"
                                 className="rr-proof-remove"
+                                hidden={!access.deleteProof}
                                 aria-label={`Remove ${proof.name}`}
                                 onClick={() =>
                                   onRemoveParcelProof?.(selected.key, proof.id)
@@ -2601,15 +2672,15 @@ export default function CostPlan({
               <div className="rr-card">
                 <h3>Roads and legal status</h3>
                 <table className="rr-table">
-                  <thead>
+        <thead>
                     <tr>
                       <th>Road ID</th>
                       <th>Reserve width</th>
                       <th>Legal status</th>
                       <th>Parcels</th>
                     </tr>
-                  </thead>
-                  <tbody>
+        </thead>
+        <tbody>
                     {options.map((option) => (
                       <tr
                         key={option.id}
@@ -2633,8 +2704,8 @@ export default function CostPlan({
                           </span>
                         </td>
                         <td>{option.report?.parcels?.length || 0}</td>
-                      </tr>
-                    ))}
+            </tr>
+          ))}
                     {options.length === 0 && (
                       <tr>
                         <td colSpan={4}>
@@ -2642,8 +2713,8 @@ export default function CostPlan({
                         </td>
                       </tr>
                     )}
-                  </tbody>
-                </table>
+        </tbody>
+      </table>
               </div>
               <aside className="rr-card rr-detail">
                 <h3>
@@ -2705,7 +2776,7 @@ export default function CostPlan({
                     {sourceParcels
                       .filter(
                         (parcel) =>
-                          (parcelStatus[parcel.key] || "Identified") === status,
+                          statusOf(parcel) === status,
                       )
                       .slice(0, 3)
                       .map((parcel) => (
@@ -2731,7 +2802,7 @@ export default function CostPlan({
               </p>
               <div className="rr-status">
                 {sourceParcels.map((parcel) => {
-                  const status = parcelStatus[parcel.key] || "Identified";
+                  const status = statusOf(parcel);
                   const color =
                     status === "Demolished"
                       ? "#1e3a8a"
@@ -2772,7 +2843,7 @@ export default function CostPlan({
             <div className="rr-actions">
               <button
                 type="button"
-                disabled={!options.length && !ready}
+                disabled={(!options.length && !ready) || !access.exportReport}
                 onClick={() =>
                   printComparison(
                     options.length ? options : [{ label: "Current", report }],
@@ -2785,7 +2856,7 @@ export default function CostPlan({
               <button
                 type="button"
                 className="solid"
-                disabled={!ready && !options.length}
+                disabled={(!ready && !options.length) || !access.exportReport}
                 onClick={exportCurrent}
               >
                 Export Excel
@@ -2832,19 +2903,19 @@ export default function CostPlan({
             <div className="rr-card">
               <h3>Report A: owners paid but not moved</h3>
               <table className="rr-table">
-                <thead>
+        <thead>
                   <tr>
                     <th>Parcel</th>
                     <th>Location</th>
                     <th>Building</th>
                     <th>Status</th>
                   </tr>
-                </thead>
-                <tbody>
+        </thead>
+        <tbody>
                   {sourceParcels
                     .filter(
                       (parcel) =>
-                        parcelStatus[parcel.key] === "Paid, not moved",
+                        statusOf(parcel) === "Paid, not moved",
                     )
                     .map((parcel) => (
                       <tr key={parcel.key}>
@@ -2860,10 +2931,10 @@ export default function CostPlan({
                             Paid, not moved
                           </span>
                         </td>
-                      </tr>
-                    ))}
+            </tr>
+          ))}
                   {sourceParcels.every(
-                    (parcel) => parcelStatus[parcel.key] !== "Paid, not moved",
+                    (parcel) => statusOf(parcel) !== "Paid, not moved",
                   ) && (
                     <tr>
                       <td colSpan={4}>
@@ -2872,8 +2943,8 @@ export default function CostPlan({
                       </td>
                     </tr>
                   )}
-                </tbody>
-              </table>
+        </tbody>
+      </table>
             </div>
             <div className="rr-card">
               <h3>Report B: structures inside the reserve</h3>
@@ -2894,7 +2965,7 @@ export default function CostPlan({
                       building,
                       sourceParcels || [],
                     );
-                    return (
+  return (
                       <tr key={building.key}>
                         <td>{host ? parcelCode(host) : "—"}</td>
                         <td>{building.name || building.use || "Building"}</td>
@@ -2956,14 +3027,14 @@ export default function CostPlan({
                   ? `${(projects || []).find((project) => project.id === projectId)?.name || "Project"} · ${options.length} of 3 scenarios`
                   : "Compare alignments"}
               </h2>
-            </div>
+        </div>
             <div className="rr-actions">
               <button type="button" onClick={() => onSection("budget")}>
                 Add saved scenario
-              </button>
+          </button>
               <button
                 type="button"
-                disabled={!options.length}
+                disabled={!options.length || !access.exportReport}
                 onClick={exportCurrent}
               >
                 Export Excel
@@ -2971,7 +3042,7 @@ export default function CostPlan({
               <button
                 type="button"
                 className="print-pdf"
-                disabled={options.length < 1}
+                disabled={options.length < 1 || !access.exportReport}
                 onClick={() => printComparison(options, note)}
               >
                 <assetIcons.PdfLogo className="file-logo" aria-hidden="true" />
@@ -3037,6 +3108,7 @@ export default function CostPlan({
                     <button
                       type="button"
                       className="rr-scenario-drop"
+                      hidden={!access.writeScenario}
                       onClick={(event) => {
                         event.stopPropagation();
                         onRemoveOption(option.id);
@@ -3048,7 +3120,7 @@ export default function CostPlan({
                 </article>
               ))}
             </div>
-            {options.length > 0 && (
+        {options.length > 0 && (
               <div className="rr-card">
                 <h3>Side-by-side comparison</h3>
                 <p className="rr-hint">
@@ -3064,7 +3136,7 @@ export default function CostPlan({
                           {letterOf(index)} · {option.label}
                         </th>
                       ))}
-                    </tr>
+                  </tr>
                   </thead>
                   <tbody>
                     {COMPARE_ROWS.map(([key, label, digits]) => {
@@ -3094,8 +3166,8 @@ export default function CostPlan({
                         </tr>
                       );
                     })}
-                  </tbody>
-                </table>
+              </tbody>
+            </table>
               </div>
             )}
             {options.length > 0 && (
@@ -3186,16 +3258,16 @@ export default function CostPlan({
               </div>
             )}
           </section>
-        </>
-      )}
+          </>
+        )}
 
       {section === "rates" && (
         <>
           <div className="rr-title">
-            <div>
+              <div>
               <p>Road Reserve / Rates and rules</p>
               <h2>Rates, widths and workflow rules</h2>
-            </div>
+              </div>
           </div>
           <section className="rr-page">
             <p className="rr-hint">
@@ -3220,6 +3292,7 @@ export default function CostPlan({
                     type="number"
                     min="0"
                     value={buildingRate}
+                    disabled={!access.ratesWrite}
                     onChange={(event) =>
                       onBuilding(Number(event.target.value) || 0)
                     }
@@ -3236,6 +3309,7 @@ export default function CostPlan({
                     max="100"
                     step="0.5"
                     value={disturbancePct}
+                    disabled={!access.ratesWrite}
                     onChange={(event) =>
                       onDisturbance(Number(event.target.value) || 0)
                     }
@@ -3249,11 +3323,17 @@ export default function CostPlan({
                     max="100"
                     step="0.5"
                     value={contingencyPct}
+                    disabled={!access.ratesWrite}
                     onChange={(event) =>
                       onContingency(Number(event.target.value) || 0)
                     }
                   />
                 </label>
+                {access.ratesWrite && isUuid(activeId) && (
+                  <button type="button" onClick={() => onRecalculate?.(activeId)}>
+                    Reprice saved scenario
+                  </button>
+                )}
               </section>
               <section className="rr-card">
                 <h3>Default reserve width</h3>
@@ -3370,6 +3450,7 @@ export default function CostPlan({
                 <button
                   type="button"
                   className="solid"
+                  disabled={!access.writeProject}
                   onClick={() => {
                     setProjectNameError("");
                     setProjectOpen(true);
@@ -3388,7 +3469,7 @@ export default function CostPlan({
                   Save scenario
                 </button>
               )}
-            </div>
+              </div>
           </div>
         </div>
       )}

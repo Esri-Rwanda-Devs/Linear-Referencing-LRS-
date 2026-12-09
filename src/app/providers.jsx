@@ -1,4 +1,5 @@
 import { Component } from "react";
+import { AuthProvider } from "../features/auth/AuthContext";
 
 class Boundary extends Component {
   constructor(props) {
@@ -17,5 +18,9 @@ class Boundary extends Component {
 }
 
 export default function AppProviders({ children }) {
-  return <Boundary>{children}</Boundary>;
+  return (
+    <AuthProvider>
+      <Boundary>{children}</Boundary>
+    </AuthProvider>
+  );
 }

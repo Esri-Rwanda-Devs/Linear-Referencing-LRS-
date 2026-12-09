@@ -1,64 +1,108 @@
-import { useEffect, useState } from "react";
-import {
-  loginIsRequired,
-  signInToLrs,
-  watchLoginRequired,
-} from "../../features/mapping/services/lrsService";
+import { useState } from "react";
+import { useAuth } from "../../features/auth/AuthContext";
 
 export default function LoginGate() {
-  const [required, setRequired] = useState(loginIsRequired);
+  const { user, ready, login, updatePassword } = useAuth();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [nextPassword, setNextPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
-  useEffect(() => watchLoginRequired(setRequired), []);
+  if (!ready || (user && !user.must_change_password)) return null;
 
-  useEffect(() => {
-    if (!required) return undefined;
-    let cancel = false;
+  const submitLogin = (event) => {
+    event.preventDefault();
     setBusy(true);
     setNotice("");
-    signInToLrs()
-      .catch((error) => {
-        if (!cancel) setNotice(error.message || "Sign in to continue.");
-      })
+    login(username.trim(), password)
+      .catch((error) => setNotice(error.message || "Sign in failed."))
       .finally(() => {
-        if (!cancel) setBusy(false);
+        setPassword("");
+        setBusy(false);
       });
-    return () => {
-      cancel = true;
-    };
-  }, [required]);
+  };
 
-  if (!required) return null;
+  const submitPassword = (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setNotice("");
+    updatePassword(currentPassword, nextPassword)
+      .catch((error) => setNotice(error.message || "Could not change the password."))
+      .finally(() => {
+        setCurrentPassword("");
+        setNextPassword("");
+        setBusy(false);
+      });
+  };
 
   return (
-    <div
-      className="login-gate"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="login-gate-title"
-    >
-      <div className="login-gate-card">
-        <h2 id="login-gate-title">Sign in</h2>
-        <p>Sign in with your portal account to continue.</p>
+    <div className="login-gate" role="dialog" aria-modal="true" aria-labelledby="login-gate-title">
+      <form
+        className="login-gate-card"
+        onSubmit={user?.must_change_password ? submitPassword : submitLogin}
+      >
+        <img className="login-gate-logo" src="/logo.png" alt="RTDA" />
+        <h2 id="login-gate-title">{user?.must_change_password ? "Change password" : "Sign in"}</h2>
+        <p>
+          {user?.must_change_password
+            ? "Use at least 12 characters with upper and lower case, a digit, and a symbol. Do not reuse a recent password."
+            : "Sign in with your account."}
+        </p>
+        {user?.must_change_password ? (
+          <>
+            <label>
+              Current password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              New password
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={nextPassword}
+                onChange={(event) => setNextPassword(event.target.value)}
+                required
+                minLength={12}
+              />
+            </label>
+          </>
+        ) : (
+          <>
+            <label>
+              Username
+              <input
+                type="text"
+                autoComplete="username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+            </label>
+          </>
+        )}
         {notice && <p className="login-gate-note">{notice}</p>}
-        <button
-          type="button"
-          className="profile-logout"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            setNotice("");
-            signInToLrs()
-              .catch((error) =>
-                setNotice(error.message || "Sign in to continue."),
-              )
-              .finally(() => setBusy(false));
-          }}
-        >
-          {busy ? "Signing in…" : "Sign in"}
+        <button type="submit" className="profile-logout" disabled={busy}>
+          {busy ? "Please wait…" : user?.must_change_password ? "Save password" : "Sign in"}
         </button>
-      </div>
+      </form>
     </div>
   );
 }

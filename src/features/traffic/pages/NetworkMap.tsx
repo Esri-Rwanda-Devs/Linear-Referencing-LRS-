@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { Permit } from "../../auth/Access";
+import { PERMISSIONS } from "../../auth/permissions";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import { MapView } from "../components/MapView";
@@ -264,13 +266,15 @@ export function NetworkMap() {
           <h1>Traffic on the road network</h1>
         </div>
         <div className="actions">
-          <button
-            className="btn primary"
-            onClick={exportCsv}
-            disabled={links.length === 0}
-          >
-            Export CSV
-          </button>
+          <Permit permission={PERMISSIONS.tmsExport}>
+            <button
+              className="btn primary"
+              onClick={exportCsv}
+              disabled={links.length === 0}
+            >
+              Export CSV
+            </button>
+          </Permit>
         </div>
       </div>
 

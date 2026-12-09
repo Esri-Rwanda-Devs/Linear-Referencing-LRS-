@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { Permit } from '../../auth/Access'
+import { PERMISSIONS } from '../../auth/permissions'
 import { CatPill, DataNotice, GoTo, Kpi, PageHead, YearSelect } from '../components/Common'
 import { CAT, CAT_COLOURS } from '../config/pavement'
 import { downloadCsv, fmt, range, rwfM } from '../lib/format'
@@ -37,7 +39,9 @@ export function Needs() {
       <PageHead crumb="Needs" title="Resurfacing and rehabilitation needs">
         <YearSelect data={data} />
         <div className="chips" role="group" aria-label="Show">{chip('all', 'All needs')}{chip('resurf', 'Resurfacing')}{chip('rehab', 'Rehabilitation')}</div>
-        <button className="btn" onClick={exportList} disabled={all.length === 0}>Export needs list</button>
+        <Permit permission={PERMISSIONS.pmsExport}>
+          <button className="btn" onClick={exportList} disabled={all.length === 0}>Export needs list</button>
+        </Permit>
       </PageHead>
       <DataNotice data={data} />
 

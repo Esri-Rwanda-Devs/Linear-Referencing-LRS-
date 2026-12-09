@@ -54,9 +54,13 @@ export async function readSheets(file: File): Promise<Sheet[]> {
     return [{ name: file.name, rows: parseCsv(await file.text()) }]
   }
   if (name.endsWith('.xlsx')) {
-    const { default: readXlsxFile } = await import('read-excel-file/universal')
-    const sheets = await readXlsxFile(file)
-    return sheets.map((s) => ({ name: s.sheet, rows: s.data as Cell[][] })).filter((s) => s.rows.length > 1)
+    // Browser build accepts File; pass ArrayBuffer so universal/fflate never hit INPUT_TYPE_NOT_SUPPORTED.
+    const { default: readXlsxFile } = await import('read-excel-file/browser')
+    const buffer = await file.arrayBuffer()
+    const sheets = await readXlsxFile(buffer)
+    return sheets
+      .map((s) => ({ name: s.sheet, rows: s.data as Cell[][] }))
+      .filter((s) => s.rows.length > 1)
   }
   throw new Error('Use an .xlsx or .csv file.')
 }

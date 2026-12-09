@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { assetIcons } from "../../../assets";
+import { Permit } from "../../auth/Access";
+import { PERMISSIONS } from "../../auth/permissions";
 import { ACCIDENT_WINDOW_LABEL } from "../../../config";
 import { exportSegmentAssets } from "../../../utils/excel";
 import { summariseSegment } from "../../mapping/services/lrsService";
@@ -48,28 +50,32 @@ export default function SegmentAnalysis({ route, events, segment, segmentStart =
           {selecting ? (segmentStart !== null ? `From ${segmentStart.toFixed(2)} km… click the end (cancel)` : "Click the start on the route… (cancel)") : "Pick from / to on route"}
         </button>
         {segment && (
-          <button type="button" className="export-excel" title="Export segment to Excel" onClick={() => exportSegmentAssets(route, events, segment)}>
-            <assetIcons.ExcelLogo className="file-logo" aria-hidden="true" />
-            <span>Excel</span>
-          </button>
+          <Permit permission={PERMISSIONS.rlrsExport}>
+            <button type="button" className="export-excel" title="Export segment to Excel" onClick={() => exportSegmentAssets(route, events, segment)}>
+              <assetIcons.ExcelLogo className="file-logo" aria-hidden="true" />
+              <span>Excel</span>
+            </button>
+          </Permit>
         )}
         {segment && (
-          <button
-            type="button"
-            className="print-pdf"
-            disabled={printing}
-            onClick={async () => {
-              setPrinting(true);
-              try {
-                await onPrint?.();
-              } finally {
-                setPrinting(false);
-              }
-            }}
-          >
-            <assetIcons.PdfLogo className="file-logo" aria-hidden="true" />
-            <span>{printing ? "Printing…" : "PDF"}</span>
-          </button>
+          <Permit permission={PERMISSIONS.rlrsPrint}>
+            <button
+              type="button"
+              className="print-pdf"
+              disabled={printing}
+              onClick={async () => {
+                setPrinting(true);
+                try {
+                  await onPrint?.();
+                } finally {
+                  setPrinting(false);
+                }
+              }}
+            >
+              <assetIcons.PdfLogo className="file-logo" aria-hidden="true" />
+              <span>{printing ? "Printing…" : "PDF"}</span>
+            </button>
+          </Permit>
         )}
         {segment && <button type="button" className="link" onClick={() => onSegment(null)}>Clear</button>}
       </div>

@@ -1,4 +1,4 @@
-// ArcGIS REST client for pavement layers. Uses the same portal session as the rest of LRS.
+// ArcGIS REST client for pavement layers, signed with the token the API gets from the portal.
 import { LRS } from "../../../config";
 import { signInToLrs } from "../../mapping/services/lrsService";
 
@@ -28,23 +28,14 @@ async function readJson(res: Response) {
     return JSON.parse(text);
   } catch {
     throw new ArcgisError(
-      `The pavement service returned HTTP ${res.status} with a non-JSON response. Sign in again if your session has expired.`,
+      `The pavement service returned HTTP ${res.status} with a non-JSON response.`,
     );
   }
 }
 
 async function authed(path: string, params: Record<string, string>) {
-  let token: string;
-  try {
-    ({ token } = await signInToLrs());
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (!message || /abort/i.test(message)) {
-      throw new ArcgisError("Sign in to load pavement data.");
-    }
-    throw error;
-  }
   const url = `${LRS}/${path}`;
+  const { token } = await signInToLrs();
   const body = new URLSearchParams({ f: "json", token, ...params });
   const res = await fetch(url, {
     method: "POST",

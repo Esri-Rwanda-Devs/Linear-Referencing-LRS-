@@ -1,22 +1,18 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { FiChevronLeft, FiChevronRight } from "react-icons/fi";
 import { assetIcons, assetImages } from "../../assets";
 import { appPages } from "../../app/routes";
-import {
-  readStoredUser,
-  signOutOfLrs,
-  userCanEdit,
-  watchStoredUser,
-} from "../../features/mapping/services/lrsService";
+import { useAuth } from "../../features/auth/AuthContext";
+import { useCan } from "../../features/auth/usePermission";
 import "./Sidebar.css";
 
 const SIDEBAR_STORE = "rwanda-lrs-sidebar-closed";
 
 export default function Sidebar({ viewMode, onChange }) {
+  const { logout } = useAuth();
+  const can = useCan();
   const [closed, setClosed] = useState(() => localStorage.getItem(SIDEBAR_STORE) === "1");
-  const [canEdit, setCanEdit] = useState(() => userCanEdit(readStoredUser()));
-
-  useEffect(() => watchStoredUser((user) => setCanEdit(userCanEdit(user))), []);
+  const pages = appPages.filter((item) => can(item.permission));
 
   const toggle = () => {
     setClosed((current) => {
@@ -29,8 +25,6 @@ export default function Sidebar({ viewMode, onChange }) {
       return next;
     });
   };
-
-  const pages = appPages.filter((item) => item.id !== "edit" || canEdit);
 
   return (
     <div className={`sidebar${closed ? " closed" : ""}`} aria-label="Pages">
@@ -70,7 +64,7 @@ export default function Sidebar({ viewMode, onChange }) {
         </svg>
       </div>
       <div className="sidebar-logout">
-        <button type="button" className="sidebar-logout-button" title="Log out" onClick={() => signOutOfLrs()}>
+        <button type="button" className="sidebar-logout-button" title="Log out" onClick={() => logout()}>
           <assetIcons.FiLogOut className="sidebar-logout-button-icon" />
           <span className="sidebar-logout-label">Log out</span>
         </button>

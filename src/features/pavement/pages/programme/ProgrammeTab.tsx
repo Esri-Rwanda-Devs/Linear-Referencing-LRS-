@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { Permit } from '../../../auth/Access'
+import { PERMISSIONS } from '../../../auth/permissions'
 import { downloadCsv, fmt, range, rwfM } from '../../lib/format'
 import { MEASURE_LABEL, totalKm, type Need } from '../../lib/pavement'
 import { createStore } from '../../lib/store'
@@ -130,7 +132,9 @@ export function ProgrammeTab({ needs, traffic, year, state }: { needs: Need[]; t
           {final.length === 0 && <li className="placeholder">None confirmed yet</li>}
         </ol>
         <p className="muted-note">{final.length} of {funded.length} funded works confirmed. Unconfirmed works stay provisional.</p>
-        <button className="btn primary" onClick={exportFinal} disabled={final.length === 0}>Export priority list</button>
+        <Permit permission={PERMISSIONS.pmsExport}>
+          <button className="btn primary" onClick={exportFinal} disabled={final.length === 0}>Export priority list</button>
+        </Permit>
       </section>
     </>
   )

@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { Permit } from '../../../auth/Access'
+import { PERMISSIONS } from '../../../auth/permissions'
 import { Link } from 'react-router-dom'
 import { InfoTip } from '../../components/Common'
 import { Icons } from '../../components/Icons'
@@ -248,7 +250,9 @@ function Results({ road, runs, sections, policy, years, discount, first, describ
       <section className="card table-card">
         <div className="card-head">
           <h3>Economic comparison vs base case</h3>
-          <button className="btn sm primary map-btn" onClick={exportReport}>{Icons.download}Export report</button>
+          <Permit permission={PERMISSIONS.pmsExport}>
+            <button className="btn sm primary map-btn" onClick={exportReport}>{Icons.download}Export report</button>
+          </Permit>
         </div>
         <div className="table-scroll">
           <table className="data">

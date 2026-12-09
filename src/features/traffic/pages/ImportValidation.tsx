@@ -1,4 +1,6 @@
 import { useMemo, useState, type DragEvent } from 'react'
+import { Permit } from '../../auth/Access'
+import { PERMISSIONS } from '../../auth/permissions'
 import { useStations } from '../lib/useStations'
 import {
   FIELDS, RULES, download, guessMapping, hasError, readRows, readSheets, summarise, surveyYearFor, toCsv, validate,
@@ -341,8 +343,12 @@ export function ImportValidation() {
             <strong>Preview only.</strong> Nothing has been written to ArcGIS. Download the accepted rows to load them into the Traffic_Count table, and the rejection report to fix the rest at the source.
           </div>
           <div className="actions imp-final">
-            <button className="btn primary" disabled={!accepted.length} onClick={() => { exportAccepted(); setFinished(true) }}>Download accepted rows</button>
-            <button className="btn" disabled={!rejected.length} onClick={exportRejected}>Download rejection report</button>
+            <Permit permission={PERMISSIONS.tmsExport}>
+              <button className="btn primary" disabled={!accepted.length} onClick={() => { exportAccepted(); setFinished(true) }}>Download accepted rows</button>
+            </Permit>
+            <Permit permission={PERMISSIONS.tmsExport}>
+              <button className="btn" disabled={!rejected.length} onClick={exportRejected}>Download rejection report</button>
+            </Permit>
             <button className="btn" onClick={reset}>Import another file</button>
           </div>
           {finished && <p className="imp-ok" role="status">Accepted rows downloaded.</p>}

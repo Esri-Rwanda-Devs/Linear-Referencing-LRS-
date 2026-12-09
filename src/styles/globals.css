@@ -719,15 +719,61 @@ main.focus-chart .map-pane { overflow: hidden; visibility: hidden; }
   backdrop-filter: blur(4px);
 }
 .login-gate-card {
-  width: min(360px, 100%);
+  width: min(400px, 100%);
   background: var(--color-surface);
-  color: #1c1917;
+  color: var(--color-text-strong);
+  border: 1px solid var(--color-border);
   border-radius: 12px;
-  padding: 20px;
+  padding: 24px 20px 20px;
   box-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
+  color-scheme: light;
 }
-.login-gate-card h2 { margin: 0 0 8px; font-size: 20px; }
-.login-gate-card p { margin: 0 0 12px; color: var(--color-text-muted); font-size: 14px; }
+:root[data-theme="dark"] .login-gate-card { color-scheme: dark; }
+.login-gate-logo {
+  display: block;
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 14px;
+  object-fit: contain;
+  background: #ffffff;
+  border-radius: 50%;
+  padding: 4px;
+}
+.access-denied {
+  margin: 24px;
+  padding: 20px;
+  max-width: 420px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+.access-denied h2 { margin: 0 0 8px; font-size: 18px; }
+.access-denied p { margin: 0; color: var(--color-text-muted); }
+.login-gate-card h2 { margin: 0 0 8px; font-size: 20px; color: var(--color-text-strong); text-align: center; }
+.login-gate-card p { margin: 0 0 12px; color: var(--color-text); font-size: 14px; text-align: center; }
+.login-gate-card label { display: grid; gap: 4px; margin-bottom: 10px; font-size: 13px; font-weight: 650; color: var(--color-text-strong); text-align: left; }
+.login-gate-card input {
+  font: inherit;
+  font-weight: 450;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-control-border);
+  background: var(--color-input-bg);
+  color: var(--color-text-strong);
+  caret-color: var(--color-text-strong);
+}
+.login-gate-card input::placeholder { color: var(--color-text-muted); }
+.login-gate-card input:-webkit-autofill,
+.login-gate-card input:-webkit-autofill:hover,
+.login-gate-card input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--color-text-strong);
+  caret-color: var(--color-text-strong);
+  box-shadow: 0 0 0 1000px var(--color-input-bg) inset;
+}
+.login-gate-card .profile-logout {
+  background: var(--color-accent);
+  color: #ffffff;
+}
 .login-gate-note { color: var(--color-danger) !important; }
 
 @media (max-width: 980px) {

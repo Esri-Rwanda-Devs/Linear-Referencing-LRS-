@@ -36,8 +36,6 @@ import {
   loadRouteCatalog,
   nearestRoads,
   routeKey,
-  userCanEdit,
-  watchStoredUser,
 } from "../features/mapping/services/lrsService";
 import {
   locateOnRoute,
@@ -54,6 +52,12 @@ import Sidebar from "../components/layout/Sidebar";
 import ProfileMenu from "../components/layout/ProfileMenu";
 import LoginGate from "../components/layout/LoginGate";
 import CostPlan from "../features/road-reserve/components/CostPlan";
+import { useAuth } from "../features/auth/AuthContext";
+import { PERMISSIONS } from "../features/auth/permissions";
+import { AccessDenied, ModuleGate, Permit } from "../features/auth/Access";
+import { useCan, useModuleAccess, useRrmsAccess } from "../features/auth/usePermission";
+import { appPages } from "./routes";
+import * as rrmsApi from "../features/road-reserve/rrmsApi";
 import PavementApp from "../features/pavement/PavementApp";
 import Overview from "../features/overview/components/Overview";
 import TrafficApp from "../features/traffic/TrafficApp";
@@ -104,33 +108,6 @@ function snapMeasureToEventEnds(
 function readProjects() {
   try {
     return JSON.parse(localStorage.getItem(STORE) || "[]");
-  } catch {
-    return [];
-  }
-}
-
-function readReserveProjects() {
-  try {
-    const saved = JSON.parse(
-      localStorage.getItem("rwanda-lrs-cost-projects") || "null",
-    );
-    if (Array.isArray(saved?.projects)) return saved.projects;
-  } catch {
-    /* Fall through to the older scenario list. */
-  }
-  try {
-    const options = JSON.parse(
-      localStorage.getItem("rwanda-lrs-cost-options") || "[]",
-    );
-    if (!Array.isArray(options) || !options.length) return [];
-    return [
-      {
-        id: "project-saved",
-        name: "Saved alignments",
-        note: localStorage.getItem("rwanda-lrs-cost-note") || "",
-        scenarios: options.slice(0, 3),
-      },
-    ];
   } catch {
     return [];
   }
@@ -441,30 +418,21 @@ export default function App() {
           : updater,
     }));
   };
-  const [parcelStatus, setParcelStatus] = useState(() => {
-    try {
-      const saved = JSON.parse(
-        localStorage.getItem("rwanda-lrs-parcel-status") || "{}",
-      );
-      return saved && typeof saved === "object" ? saved : {};
-    } catch {
-      return {};
-    }
-  });
-  const [parcelProofs, setParcelProofs] = useState(() => {
-    // Never hydrate proof file bytes from disk — only in-memory this session.
-    try {
-      localStorage.removeItem("rwanda-lrs-parcel-proofs");
-    } catch {
-      /* ignore */
-    }
-    return {};
-  });
-  const [canEditLrs, setCanEditLrs] = useState(() => userCanEdit());
-  const [reserveProjects, setReserveProjects] = useState(readReserveProjects);
-  const [reserveProjectId, setReserveProjectId] = useState(
-    () => readReserveProjects()[0]?.id || "",
-  );
+  const { user: account, ready: authReady } = useAuth();
+  const can = useCan();
+  const access = useRrmsAccess();
+  const moduleAllowed = useModuleAccess(viewMode);
+  useEffect(() => {
+    if (!authReady || !account || moduleAllowed) return;
+    const next = appPages.find((item) => can(item.permission));
+    if (next && next.id !== viewMode) setViewMode(next.id);
+  }, [authReady, account, moduleAllowed, viewMode, can]);
+  const [parcelStatus] = useState({});
+  const [parcelProofs] = useState({});
+  const [reserveProjects, setReserveProjects] = useState([]);
+  const [reserveProjectId, setReserveProjectId] = useState("");
+  const noteTimer = useRef(0);
+  const rateTimer = useRef(0);
   const reserveProject =
     reserveProjects.find((project) => project.id === reserveProjectId) || null;
   const planOptions = reserveProject?.scenarios || [];
@@ -501,47 +469,66 @@ export default function App() {
     view.map.basemap = aerialOn ? "satellite" : "gray-vector";
   }, [mapTabKey, aerialOn]);
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        "rwanda-lrs-cost-projects",
-        JSON.stringify({
-          projects: reserveProjects,
-          activeId: reserveProjectId,
-        }),
-      );
-    } catch {
-      /* A large parcel list can exceed the browser store. The comparison still works this session. */
-    }
-  }, [reserveProjects, reserveProjectId]);
+    [
+      "rwanda-lrs-cost-projects",
+      "rwanda-lrs-cost-options",
+      "rwanda-lrs-cost-note",
+      "rwanda-lrs-parcel-status",
+      "rwanda-lrs-parcel-proofs",
+    ].forEach((key) => {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        /* Storage can be blocked. */
+      }
+    });
+  }, []);
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        "rwanda-lrs-parcel-status",
-        JSON.stringify(parcelStatus),
-      );
-    } catch {
-      /* Status stays in memory for this session. */
+    if (!authReady || !account || !access.read) {
+      if (authReady && !account) {
+        setReserveProjects([]);
+        setReserveProjectId("");
+      }
+      return undefined;
     }
-  }, [parcelStatus]);
-  useEffect(() => {
-    // Intentionally do not persist proof documents (data URLs) to localStorage.
-    try {
-      localStorage.removeItem("rwanda-lrs-parcel-proofs");
-    } catch {
-      /* Proofs remain in memory for this session only. */
+    let cancel = false;
+    (async () => {
+      try {
+        const rows = await rrmsApi.listProjects();
+        if (cancel) return;
+        const ui = rows.map(rrmsApi.projectToUi);
+        setReserveProjects(ui);
+        const first = ui[0]?.id || "";
+        setReserveProjectId((current) => current || first);
+        const openId = first;
+        if (!openId) return;
+        const detail = await rrmsApi.getProject(openId);
+        if (cancel) return;
+        setReserveProjects((current) =>
+          current.map((project) =>
+            project.id === openId ? rrmsApi.projectToUi(detail) : project,
+          ),
+        );
+      } catch (error) {
+        if (!cancel) setStatus(error.message || "Could not load projects.");
+      }
+    })();
+    if (access.ratesRead) {
+      rrmsApi
+        .activeRates()
+        .then((rates) => {
+          if (cancel || !rates) return;
+          setLandRate(Number(rates.land_rate_rwf) || 0);
+          setBuildingRate(Number(rates.building_rate_rwf) || 0);
+          setCompensationPct(Number(rates.disturbance_pct) || 0);
+          setContingencyPct(Number(rates.contingency_pct) || 0);
+        })
+        .catch(() => {});
     }
-  }, [parcelProofs]);
-  useEffect(
-    () =>
-      watchStoredUser((user) => {
-        const allowed = userCanEdit(user);
-        setCanEditLrs(allowed);
-        if (!allowed) {
-          setViewMode((mode) => (mode === "edit" ? "overview" : mode));
-        }
-      }),
-    [],
-  );
+    return () => {
+      cancel = true;
+    };
+  }, [authReady, account?.id, access.read, access.ratesRead]);
 
   useEffect(() => {
     loadRouteCatalog()
@@ -1166,21 +1153,6 @@ export default function App() {
       contingency: contingencyPct,
     };
     setPlanReport((current) => applyRates(current, rates));
-    setReserveProjects((current) => {
-      let changed = false;
-      const next = current.map((project) => {
-        let projectChanged = false;
-        const scenarios = (project.scenarios || []).map((option) => {
-          const report = applyRates(option.report, rates);
-          if (report === option.report) return option;
-          projectChanged = true;
-          changed = true;
-          return { ...option, report };
-        });
-        return projectChanged ? { ...project, scenarios } : project;
-      });
-      return changed ? next : current;
-    });
   }, [landRate, buildingRate, compensationPct, contingencyPct]);
   useEffect(() => {
     if (costPage) return;
@@ -1251,6 +1223,33 @@ export default function App() {
         const applied = applyRates(report, rates);
         setPlanReport(applied);
         if (activeId) persistScenarioGeometry(activeId, path, width, applied);
+        if (activeId && rrmsApi.isUuid(activeId) && access.writeScenario) {
+          const option = planOptions.find((item) => item.id === activeId);
+          rrmsApi
+            .updateScenario(
+              activeId,
+              rrmsApi.buildScenarioBody({
+                label: option?.label || "Scenario",
+                vertices: path,
+                width,
+                report: applied,
+                legal: option?.legal,
+                preferred: option?.preferred,
+              }),
+            )
+            .then((saved) => {
+              setReserveProjects((current) =>
+                rrmsApi.upsertScenario(
+                  current,
+                  reserveProjectId,
+                  rrmsApi.scenarioToUi(saved),
+                ),
+              );
+            })
+            .catch((error) =>
+              setStatus(error.message || "Could not save the alignment."),
+            );
+        }
         if (report?.landPrices?.error) {
           setStatus(`Village land prices could not be loaded (${report.landPrices.error}); land is not costed.`);
         } else if (applied?.parcels?.length && applied.villagePriced < applied.parcels.length) {
@@ -1267,6 +1266,15 @@ export default function App() {
       )
       .finally(() => setPlanBusy(false));
   };
+  const queueRates = (body) => {
+    if (!access.ratesWrite) return;
+    window.clearTimeout(rateTimer.current);
+    rateTimer.current = window.setTimeout(() => {
+      rrmsApi
+        .saveRates(body)
+        .catch((error) => setStatus(error.message || "Could not save rates."));
+    }, 700);
+  };
   // Snap puts only the start point (first click) on the road; the end stays where it is drawn.
   const snappedPlanPoint = (longitude, latitude) => {
     const point = [longitude, latitude];
@@ -1276,6 +1284,7 @@ export default function App() {
   };
   const mapRef = useRoadMap({
     mapApi,
+    signedIn: Boolean(account) && !account.must_change_password,
     onFocusChange: setFocusing,
     onPickRoute: (id) => selectRoute(id),
     routeLoadingRef,
@@ -1580,10 +1589,9 @@ export default function App() {
       <Sidebar
         viewMode={viewMode}
         onChange={(mode) => {
-          if (mode === "edit" && !canEditLrs && !userCanEdit()) {
-            setStatus(
-              "Your portal account cannot open Edit. Ask an administrator for an editor or publisher role.",
-            );
+          const page = appPages.find((item) => item.id === mode);
+          if (!page || !can(page.permission)) {
+            setStatus("Your account cannot open that module.");
             return;
           }
           setViewMode(mode);
@@ -1622,73 +1630,83 @@ export default function App() {
               {theme === "dark" ? <FiSun /> : <FiMoon />}
               <span>{theme === "dark" ? "Light" : "Dark"}</span>
             </button>
-            <button
-              type="button"
-              className="export-excel"
-              disabled={!route || events.length === 0}
-              title={
-                route
-                  ? `Download assets for ${route.id}`
-                  : "Choose a road first"
-              }
-              onClick={() => {
-                if (compareShown)
-                  exportComparison({ route, events }, compareShown);
-                else if (segment) exportSegmentAssets(route, events, segment);
-                else exportRouteAssets(route, events);
-              }}
-            >
-              <assetIcons.ExcelLogo className="file-logo" aria-hidden="true" />
-              <span>
-                {compareShown
-                  ? "Export comparison"
-                  : segment
-                    ? "Export segment"
-                    : "Excel"}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="print-pdf"
-              disabled={!route || events.length === 0 || printing}
-              title={route ? `Print ${route.id}` : "Choose a road first"}
-              onClick={() => {
-                setPrinting(true);
-                const job = compareShown
-                  ? printMapReport({
-                      bag: mapApi.current,
-                      a: { route, events },
-                      b: compareShown,
-                      charts: chartSnapshots(),
-                      segment: segment
-                        ? {
-                            routeId: route.id,
-                            from: segment.from,
-                            to: segment.to,
-                            events,
-                          }
-                        : null,
-                    })
-                  : printRouteReport({
-                      bag: mapApi.current,
-                      route,
-                      events,
-                      segment: segment || null,
-                      charts: chartSnapshots(),
-                    });
-                job
-                  .catch((error) => setStatus(error.message || "Print failed."))
-                  .finally(() => setPrinting(false));
-              }}
-            >
-              <assetIcons.PdfLogo className="file-logo" aria-hidden="true" />
-              <span>{printing ? "Printing…" : "PDF"}</span>
-            </button>
+            <Permit permission={PERMISSIONS.rlrsExport}>
+              <button
+                type="button"
+                className="export-excel"
+                disabled={!route || events.length === 0}
+                title={
+                  route
+                    ? `Download assets for ${route.id}`
+                    : "Choose a road first"
+                }
+                onClick={() => {
+                  if (compareShown)
+                    exportComparison({ route, events }, compareShown);
+                  else if (segment) exportSegmentAssets(route, events, segment);
+                  else exportRouteAssets(route, events);
+                }}
+              >
+                <assetIcons.ExcelLogo className="file-logo" aria-hidden="true" />
+                <span>
+                  {compareShown
+                    ? "Export comparison"
+                    : segment
+                      ? "Export segment"
+                      : "Excel"}
+                </span>
+              </button>
+            </Permit>
+            <Permit permission={PERMISSIONS.rlrsPrint}>
+              <button
+                type="button"
+                className="print-pdf"
+                disabled={!route || events.length === 0 || printing}
+                title={route ? `Print ${route.id}` : "Choose a road first"}
+                onClick={() => {
+                  setPrinting(true);
+                  const job = compareShown
+                    ? printMapReport({
+                        bag: mapApi.current,
+                        a: { route, events },
+                        b: compareShown,
+                        charts: chartSnapshots(),
+                        segment: segment
+                          ? {
+                              routeId: route.id,
+                              from: segment.from,
+                              to: segment.to,
+                              events,
+                            }
+                          : null,
+                      })
+                    : printRouteReport({
+                        bag: mapApi.current,
+                        route,
+                        events,
+                        segment: segment || null,
+                        charts: chartSnapshots(),
+                      });
+                  job
+                    .catch((error) => setStatus(error.message || "Print failed."))
+                    .finally(() => setPrinting(false));
+                }}
+              >
+                <assetIcons.PdfLogo className="file-logo" aria-hidden="true" />
+                <span>{printing ? "Printing…" : "PDF"}</span>
+              </button>
+            </Permit>
             <ProfileMenu />
           </div>
         </header>
         <div className="workspace">
-          {costPage && (
+          {authReady && account && !moduleAllowed && (
+            <AccessDenied
+              name={appPages.find((item) => item.id === viewMode)?.name || "this module"}
+            />
+          )}
+          {costPage && moduleAllowed && (
+            <ModuleGate module="cost">
             <CostPlan
               section={reserveSection}
               pickedParcel={pickedParcel}
@@ -1718,34 +1736,23 @@ export default function App() {
               note={planNote}
               projects={reserveProjects}
               projectId={reserveProjectId}
-              onCreateProject={(name) => {
+              onCreateProject={async (name) => {
                 const trimmed = String(name || "").trim();
-                const taken = reserveProjects.some(
-                  (project) =>
-                    String(project.name || "")
-                      .trim()
-                      .toLowerCase() === trimmed.toLowerCase(),
-                );
-                if (taken) {
-                  setStatus("Two projects cannot have the same name.");
-                  return false;
+                if (!access.writeProject) {
+                  throw new Error("You do not have permission to create a project.");
                 }
-                const id = `project-${Date.now()}`;
-                setReserveProjects((current) => [
-                  ...current,
-                  {
-                    id,
-                    name: trimmed || `Project ${current.length + 1}`,
-                    note: "",
-                    scenarios: [],
-                  },
-                ]);
-                setReserveProjectId(id);
+                const saved = await rrmsApi.createProject({
+                  name: trimmed,
+                  route_id: route?.id || routeId || null,
+                });
+                const ui = rrmsApi.projectToUi(saved);
+                setReserveProjects((current) => [...current, ui]);
+                setReserveProjectId(ui.id);
                 setPlanActive(null);
                 setPlanShowAll(false);
                 return true;
               }}
-              onSelectProject={(id) => {
+              onSelectProject={async (id) => {
                 setReserveProjectId(id);
                 setPlanActive(null);
                 setPlanShowAll(false);
@@ -1760,13 +1767,24 @@ export default function App() {
                   mapApi.current?.clearPlan?.();
                   return;
                 }
-                const next = reserveProjects.find(
-                  (project) => project.id === id,
-                );
-                const scenarios = next?.scenarios || [];
-                if (scenarios.length)
-                  mapApi.current?.showPlanOptions?.(scenarios, null);
-                else mapApi.current?.clearPlan?.();
+                try {
+                  const detail = rrmsApi.isUuid(id)
+                    ? rrmsApi.projectToUi(await rrmsApi.getProject(id))
+                    : reserveProjects.find((project) => project.id === id);
+                  if (detail?.id) {
+                    setReserveProjects((current) =>
+                      current.map((project) =>
+                        project.id === id ? detail : project,
+                      ),
+                    );
+                  }
+                  const scenarios = detail?.scenarios || [];
+                  if (scenarios.length)
+                    mapApi.current?.showPlanOptions?.(scenarios, null);
+                  else mapApi.current?.clearPlan?.();
+                } catch (error) {
+                  setStatus(error.message || "Could not open that project.");
+                }
               }}
               parcelsOn={parcelsOn}
               aerialOn={aerialOn}
@@ -1774,26 +1792,82 @@ export default function App() {
               buildingsOn={buildingsOn}
               parcelStatus={parcelStatus}
               parcelProofs={parcelProofs}
-              onParcelStatus={(key, status, proofs = []) => {
-                setParcelStatus((current) => ({ ...current, [key]: status }));
-                if (!proofs.length) return;
-                const stamped = proofs.map((proof) => ({
-                  ...proof,
+              onParcelStatus={async (key, status, proofs = []) => {
+                if (!access.status) {
+                  throw new Error("You do not have permission to change parcel status.");
+                }
+                const host = planOptions.find((option) =>
+                  option.report?.parcels?.some((parcel) => parcel.key === key),
+                );
+                const parcel = host?.report?.parcels?.find((item) => item.key === key);
+                if (!parcel?.scenarioParcelId) {
+                  throw new Error("Save the scenario before recording a status.");
+                }
+                const saved = await rrmsApi.changeStatus(
+                  parcel.scenarioParcelId,
                   status,
-                }));
-                setParcelProofs((current) => ({
-                  ...current,
-                  [key]: [...(current[key] || []), ...stamped],
-                }));
+                  proofs.map((proof) => proof.file).filter(Boolean),
+                  "",
+                );
+                setReserveProjects((current) => rrmsApi.withParcel(current, key, saved));
               }}
-              onRemoveParcelProof={(key, proofId) => {
-                setParcelProofs((current) => ({
-                  ...current,
-                  [key]: (current[key] || []).filter(
-                    (proof) => proof.id !== proofId,
-                  ),
-                }));
+              onRemoveParcelProof={async (key, proofId) => {
+                if (!access.deleteProof) {
+                  throw new Error("You do not have permission to remove a proof.");
+                }
+                if (!rrmsApi.isUuid(proofId)) return;
+                await rrmsApi.deleteProof(proofId);
+                setReserveProjects((current) =>
+                  current.map((project) => ({
+                    ...project,
+                    scenarios: (project.scenarios || []).map((scenario) => ({
+                      ...scenario,
+                      report: scenario.report
+                        ? {
+                            ...scenario.report,
+                            parcels: (scenario.report.parcels || []).map((parcel) =>
+                              parcel.key !== key
+                                ? parcel
+                                : {
+                                    ...parcel,
+                                    proofs: (parcel.proofs || []).filter(
+                                      (proof) => proof.id !== proofId,
+                                    ),
+                                  },
+                            ),
+                          }
+                        : scenario.report,
+                    })),
+                  })),
+                );
               }}
+              onOpenProof={async (proof) => {
+                const blob = await rrmsApi.downloadProof(proof.id);
+                const url = URL.createObjectURL(blob);
+                window.open(url, "_blank", "noopener");
+                window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+              }}
+              onExportServer={async (scenarioId) => {
+                const blob = await rrmsApi.exportWorkbook(scenarioId);
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "rrms-report.xlsx";
+                link.click();
+                URL.revokeObjectURL(url);
+              }}
+              onRecalculate={async (id) => {
+                try {
+                  const saved = rrmsApi.scenarioToUi(await rrmsApi.recalculate(id));
+                  setReserveProjects((current) =>
+                    rrmsApi.upsertScenario(current, reserveProjectId, saved),
+                  );
+                  setStatus("Scenario repriced. Parcel statuses were kept.");
+                } catch (error) {
+                  setStatus(error.message || "Could not reprice the scenario.");
+                }
+              }}
+              access={access}
               onNote={(note) => {
                 setReserveProjects((current) =>
                   current.map((project) =>
@@ -1802,6 +1876,13 @@ export default function App() {
                       : project,
                   ),
                 );
+                window.clearTimeout(noteTimer.current);
+                if (!access.writeProject || !rrmsApi.isUuid(reserveProjectId)) return;
+                noteTimer.current = window.setTimeout(() => {
+                  rrmsApi
+                    .updateProject(reserveProjectId, { note })
+                    .catch((error) => setStatus(error.message || "Could not save the note."));
+                }, 500);
               }}
               onWidth={(value) => {
                 const next = Number(value);
@@ -1810,21 +1891,51 @@ export default function App() {
               }}
               onLand={(value) => {
                 const next = Number(value);
-                if (Number.isFinite(next)) setLandRate(Math.max(0, next));
+                if (!Number.isFinite(next)) return;
+                const land = Math.max(0, next);
+                setLandRate(land);
+                queueRates({
+                  land_rate_rwf: land,
+                  building_rate_rwf: buildingRate,
+                  disturbance_pct: compensationPct,
+                  contingency_pct: contingencyPct,
+                });
               }}
               onBuilding={(value) => {
                 const next = Number(value);
-                if (Number.isFinite(next)) setBuildingRate(Math.max(0, next));
+                if (!Number.isFinite(next)) return;
+                const building = Math.max(0, next);
+                setBuildingRate(building);
+                queueRates({
+                  land_rate_rwf: landRate,
+                  building_rate_rwf: building,
+                  disturbance_pct: compensationPct,
+                  contingency_pct: contingencyPct,
+                });
               }}
               onDisturbance={(value) => {
                 const next = Number(value);
-                if (Number.isFinite(next))
-                  setCompensationPct(Math.max(0, Math.min(100, next)));
+                if (!Number.isFinite(next)) return;
+                const disturbance = Math.max(0, Math.min(100, next));
+                setCompensationPct(disturbance);
+                queueRates({
+                  land_rate_rwf: landRate,
+                  building_rate_rwf: buildingRate,
+                  disturbance_pct: disturbance,
+                  contingency_pct: contingencyPct,
+                });
               }}
               onContingency={(value) => {
                 const next = Number(value);
-                if (Number.isFinite(next))
-                  setContingencyPct(Math.max(0, Math.min(100, next)));
+                if (!Number.isFinite(next)) return;
+                const contingency = Math.max(0, Math.min(100, next));
+                setContingencyPct(contingency);
+                queueRates({
+                  land_rate_rwf: landRate,
+                  building_rate_rwf: buildingRate,
+                  disturbance_pct: compensationPct,
+                  contingency_pct: contingency,
+                });
               }}
               onMeasure={() => {
                 setPlanMeasure((value) => {
@@ -1923,6 +2034,10 @@ export default function App() {
                       : project,
                   ),
                 );
+                if (!access.writeScenario || !rrmsApi.isUuid(id)) return;
+                rrmsApi
+                  .updateScenario(id, { legal_status: legal })
+                  .catch((error) => setStatus(error.message || "Could not update the legal status."));
               }}
               onDraw={() => {
                 setPlanMeasure(false);
@@ -2010,79 +2125,51 @@ export default function App() {
                 if (planVerticesRef.current.length < 2) return;
                 measurePlan(planVerticesRef.current, planWidthRef.current);
               }}
-              onKeep={(label) => {
+              onKeep={async (label) => {
                 if (!planReport || planReport.error) return false;
                 if (!reserveProject) {
-                  setStatus("Create a project before saving a scenario.");
-                  return false;
+                  throw new Error("Create a project before saving a scenario.");
+                }
+                if (!access.writeScenario) {
+                  throw new Error("You do not have permission to save a scenario.");
                 }
                 if (reserveProject.scenarios.length >= 3) {
-                  setStatus(
+                  throw new Error(
                     "This project already has 3 scenarios. Remove one, or create another project.",
                   );
-                  return false;
                 }
                 const nextLabel =
                   String(label || "").trim() ||
                   `Scenario ${reserveProject.scenarios.length + 1}`;
-                const taken = reserveProject.scenarios.some(
-                  (scenario) =>
-                    String(scenario.label || "")
-                      .trim()
-                      .toLowerCase() === nextLabel.toLowerCase(),
+                const saved = rrmsApi.scenarioToUi(
+                  await rrmsApi.createScenario(
+                    reserveProjectId,
+                    rrmsApi.buildScenarioBody({
+                      label: nextLabel,
+                      vertices: planVertices,
+                      width: planWidth,
+                      report: planReport,
+                      legal: "Proposed",
+                      preferred: false,
+                    }),
+                  ),
                 );
-                if (taken) {
-                  setStatus(
-                    "Two scenarios in this project cannot have the same name.",
-                  );
-                  return false;
-                }
-                const id = `opt-${Date.now()}`;
                 setReserveProjects((current) =>
-                  current.map((project) => {
-                    if (
-                      project.id !== reserveProjectId ||
-                      project.scenarios.length >= 3
-                    )
-                      return project;
-                    return {
-                      ...project,
-                      scenarios: [
-                        ...project.scenarios,
-                        {
-                          id,
-                          label: nextLabel,
-                          preferred: false,
-                          legal: "Proposed",
-                          vertices: planVertices.map((point) => [...point]),
-                          width: planWidth,
-                          report: planReport,
-                        },
-                      ],
-                    };
-                  }),
+                  rrmsApi.upsertScenario(current, reserveProjectId, saved),
                 );
-                setPlanActive(id);
+                setPlanActive(saved.id);
                 return true;
               }}
-              onRename={(id, label) => {
+              onRename={async (id, label) => {
                 const nextLabel = String(label || "").trim();
                 if (!nextLabel) {
-                  setStatus("Scenario name cannot be empty.");
-                  return false;
+                  throw new Error("Scenario name cannot be empty.");
                 }
-                const taken = (reserveProject?.scenarios || []).some(
-                  (scenario) =>
-                    scenario.id !== id &&
-                    String(scenario.label || "")
-                      .trim()
-                      .toLowerCase() === nextLabel.toLowerCase(),
-                );
-                if (taken) {
-                  setStatus(
-                    "Two scenarios in this project cannot have the same name.",
-                  );
-                  return false;
+                if (!access.writeScenario) {
+                  throw new Error("You do not have permission to rename a scenario.");
+                }
+                if (rrmsApi.isUuid(id)) {
+                  await rrmsApi.updateScenario(id, { label: nextLabel });
                 }
                 setReserveProjects((current) =>
                   current.map((project) =>
@@ -2114,6 +2201,10 @@ export default function App() {
                       : project,
                   ),
                 );
+                if (!access.writeScenario || !rrmsApi.isUuid(id)) return;
+                rrmsApi
+                  .updateScenario(id, { is_preferred: true })
+                  .catch((error) => setStatus(error.message || "Could not mark the preferred scenario."));
               }}
               onShowAll={() => {
                 setPlanShowAll(true);
@@ -2131,34 +2222,38 @@ export default function App() {
                 setPlanVertexMode(null);
               }}
               onRemoveOption={(id) => {
+                if (!access.writeScenario) {
+                  setStatus("You do not have permission to delete a scenario.");
+                  return;
+                }
                 const remaining = (reserveProject?.scenarios || []).filter(
                   (item) => item.id !== id,
                 );
-                setReserveProjects((current) =>
-                  current.map((project) =>
-                    project.id === reserveProjectId
-                      ? {
-                          ...project,
-                          scenarios: project.scenarios.filter(
-                            (item) => item.id !== id,
-                          ),
-                        }
-                      : project,
-                  ),
-                );
-                const wasShowing = planActive === id;
-                setPlanActive((current) => (current === id ? null : current));
-                if (!remaining.length || wasShowing) {
-                  planVerticesRef.current = [];
-                  setPlanVertices([]);
-                  setPlanReport(null);
-                }
-                if (remaining.length)
-                  mapApi.current?.showPlanOptions?.(
-                    remaining,
-                    wasShowing ? null : planActive,
+                const applyRemoval = () => {
+                  setReserveProjects((current) =>
+                    rrmsApi.dropScenario(current, reserveProjectId, id),
                   );
-                else mapApi.current?.clearPlan?.();
+                  const wasShowing = planActive === id;
+                  setPlanActive((current) => (current === id ? null : current));
+                  if (!remaining.length || wasShowing) {
+                    planVerticesRef.current = [];
+                    setPlanVertices([]);
+                    setPlanReport(null);
+                  }
+                  if (remaining.length)
+                    mapApi.current?.showPlanOptions?.(
+                      remaining,
+                      wasShowing ? null : planActive,
+                    );
+                  else mapApi.current?.clearPlan?.();
+                };
+                if (rrmsApi.isUuid(id)) {
+                  rrmsApi.deleteScenario(id).then(applyRemoval).catch((error) => {
+                    setStatus(error.message || "Could not delete the scenario.");
+                  });
+                } else {
+                  applyRemoval();
+                }
               }}
               onOpen={() => setPlanOpen(true)}
               onClear={() => {
@@ -2178,13 +2273,25 @@ export default function App() {
                 setStatus(message || "Could not export the budget.")
               }
             />
+            </ModuleGate>
           )}
-          {pavementPage && <PavementApp />}
-          {overviewPage && (
-            <Overview query={overviewQuery} onQuery={setOverviewQuery} />
+          {pavementPage && moduleAllowed && (
+            <ModuleGate module="pavement">
+              <PavementApp />
+            </ModuleGate>
           )}
-          {trafficPage && <TrafficApp />}
-          {editingPage && (
+          {overviewPage && moduleAllowed && (
+            <ModuleGate module="overview">
+              <Overview query={overviewQuery} onQuery={setOverviewQuery} />
+            </ModuleGate>
+          )}
+          {trafficPage && moduleAllowed && (
+            <ModuleGate module="traffic">
+              <TrafficApp />
+            </ModuleGate>
+          )}
+          {editingPage && moduleAllowed && (
+            <ModuleGate module="edit">
             <EditorSidebar
               hiddenLayerIds={hiddenLayerIds}
               onToggle={(id) =>
@@ -2228,15 +2335,16 @@ export default function App() {
                 setStatus("");
               }}
             />
+            </ModuleGate>
           )}
           <main
             ref={mainRef}
-            className={`${overviewPage || trafficPage || pavementPage ? "is-hidden" : ""}${focusPane === "map" ? " focus-map" : ""}${focusPane === "chart" ? " focus-chart" : ""}`}
-            style={{ gridTemplateRows: chartPage ? rowsFor(chartH) : "1fr" }}
+            className={`${overviewPage || trafficPage || pavementPage || (Boolean(account) && !moduleAllowed) ? "is-hidden" : ""}${focusPane === "map" ? " focus-map" : ""}${focusPane === "chart" ? " focus-chart" : ""}`}
+            style={{ gridTemplateRows: chartPage && moduleAllowed ? rowsFor(chartH) : "1fr" }}
           >
             <section className={`map-pane${legendOpen ? " legend-open" : ""}`}>
               <div ref={mapRef} className="map" />
-              {chartPage && (
+              {chartPage && moduleAllowed && (
                 <PaneControls
                   enlarged={focusPane === "map"}
                   onToggle={() =>
@@ -2252,7 +2360,7 @@ export default function App() {
                   </div>
                 </div>
               )}
-              {editingPage && (
+              {editingPage && moduleAllowed && (
                 <EditorPopup
                   route={route}
                   events={events}
@@ -2374,7 +2482,7 @@ export default function App() {
                 </ul>
               )}
             </div>} */}
-              {chartPage &&
+              {chartPage && moduleAllowed &&
                 createPortal(
                   toolsOpen ? (
                     <div className="analysis-panel">
@@ -2670,7 +2778,7 @@ export default function App() {
                   ),
                   panelHost,
                 )}
-              {chartPage && (
+              {chartPage && moduleAllowed && (
                 <div className="cursor-card">
                   <strong>
                     {cursor
@@ -2794,7 +2902,7 @@ export default function App() {
                 </div>
               )}
             </section>
-            {chartPage && (
+            {chartPage && moduleAllowed && (
               <>
                 <div
                   className="chart-splitter"
@@ -3104,7 +3212,7 @@ export default function App() {
               </>
             )}
           </main>
-          {chartPage && (
+          {chartPage && moduleAllowed && (
             <aside className="summary-rail">
               <article className="summary-card route-card">
                 <header>

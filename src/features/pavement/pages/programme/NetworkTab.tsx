@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { Permit } from '../../../auth/Access'
+import { PERMISSIONS } from '../../../auth/permissions'
 import { CatPill } from '../../components/Common'
 import { SectionMap } from '../../components/SectionMap'
 import { BASIC_CATS, CAT_NAMES } from '../../config/pavement'
@@ -63,7 +65,9 @@ export function NetworkTab({ sections, network, traffic, year, onAddToProject }:
           </select>
         </label>
         <span className="ap-cover">PCI {covered((s) => s.pci != null)}% · IRI {covered((s) => s.iri != null)}% · Traffic {traffic.loading ? '…' : `${covered((s) => traffic.bySection.has(s.id))}%`} of length</span>
-        <button className="btn sm" onClick={exportInputs} disabled={filtered.length === 0}>Export sections</button>
+        <Permit permission={PERMISSIONS.pmsExport}>
+          <button className="btn sm" onClick={exportInputs} disabled={filtered.length === 0}>Export sections</button>
+        </Permit>
       </section>
       {traffic.error && <div className="error-box wide" role="alert"><strong>Traffic information could not be loaded.</strong> {traffic.error.message}</div>}
 

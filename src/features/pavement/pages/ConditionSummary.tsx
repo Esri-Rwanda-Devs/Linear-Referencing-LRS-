@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { Permit } from "../../auth/Access";
+import { PERMISSIONS } from "../../auth/permissions";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   CatPill,
@@ -500,13 +502,15 @@ export function ConditionSummary() {
         crumb="Condition summary"
         title="Network status, deterioration and performance"
       >
-        <button
-          className="btn"
-          onClick={exportReport}
-          disabled={roads.length === 0}
-        >
-          Export report
-        </button>
+        <Permit permission={PERMISSIONS.pmsExport}>
+          <button
+            className="btn"
+            onClick={exportReport}
+            disabled={roads.length === 0}
+          >
+            Export report
+          </button>
+        </Permit>
       </PageHead>
       <DataNotice data={data} />
 
@@ -702,15 +706,15 @@ export function ConditionSummary() {
                 </div>
               )}
             </div>
-            <div className="legend" style={{ border: 0, padding: "10px 0 0" }}>
+            <div className="map-legend" style={{ border: 0, padding: "10px 0 0" }}>
               {mapCats.map((c) => (
-                <span key={c}>
+                <span key={c} className="map-legend-item">
                   <i style={{ background: CAT_COLOURS[c] }} />
                   {CAT_NAMES[c]}: {fmt(metricKm.km[c], 1)} km
                 </span>
               ))}
               {metricKm.none > 0 && (
-                <span>
+                <span className="map-legend-item">
                   <i style={{ background: "#7b868c" }} />
                   No record: {fmt(metricKm.none, 1)} km
                 </span>
@@ -827,14 +831,14 @@ export function ConditionSummary() {
                 />
               )}
             </div>
-            <div className="legend" style={{ border: 0, padding: "10px 0 0" }}>
+            <div className="map-legend" style={{ border: 0, padding: "10px 0 0" }}>
               {mapCats.map((c) => (
-                <span key={c}>
+                <span key={c} className="map-legend-item">
                   <i style={{ background: CAT_COLOURS[c] }} />
                   {CAT_NAMES[c]}
                 </span>
               ))}
-              <span>
+              <span className="map-legend-item">
                 <i style={{ background: colourOfCat(null) }} />
                 No records
               </span>
@@ -936,14 +940,16 @@ export function ConditionSummary() {
                 {fmt(poorRows.length)} of {fmt(visibleRoads.length)} roads are
                 Poor on at least one metric
               </span>
-              <button
-                className="btn sm primary map-btn"
-                onClick={exportPoor}
-                disabled={poorRows.length === 0}
-                title="Download this table as a CSV file that opens in Excel"
-              >
-                {Icons.download}Export CSV
-              </button>
+              <Permit permission={PERMISSIONS.pmsExport}>
+                <button
+                  className="btn sm primary map-btn"
+                  onClick={exportPoor}
+                  disabled={poorRows.length === 0}
+                  title="Download this table as a CSV file that opens in Excel"
+                >
+                  {Icons.download}Export CSV
+                </button>
+              </Permit>
             </div>
           </div>
           <p className="muted-note">

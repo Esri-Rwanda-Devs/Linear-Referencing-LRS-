@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { LRS_LAYER_DEFS, VALUE_COLORS } from "../../../config";
 import { addFeature, adminAt, layerFields, lineMergePlan, loadFeature, mergeMatchingLine, updateFeature } from "../../mapping/services/lrsService";
+import { Permit } from "../../auth/Access";
+import { PERMISSIONS } from "../../auth/permissions";
 import RoutePicker from "../../analysis/components/RoutePicker";
 import { ChartSymbol } from "../../analysis/components/StripChart";
 
@@ -395,7 +397,9 @@ export function EditorPopup({ selection, route, events = [], onClear, onSaved })
           ))}
           {error && <p className="editor-error">{error}</p>}
       <div className="segment-actions">
-        <button type="submit" disabled={busy || !fields.length}>{busy ? "Saving…" : "Save"}</button>
+        <Permit permission={PERMISSIONS.editWrite}>
+          <button type="submit" disabled={busy || !fields.length}>{busy ? "Saving…" : "Save"}</button>
+        </Permit>
       </div>
     </form>
   );
