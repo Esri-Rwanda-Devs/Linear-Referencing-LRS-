@@ -33,6 +33,8 @@ export const PERMISSIONS = {
   rrmsRatesRead: "rrms.rates.read",
   rrmsRatesWrite: "rrms.rates.write",
   rrmsReportsExport: "rrms.reports.export",
+  rrmsProclamationsRead: "rrms.proclamations.read",
+  rrmsProclamationsWrite: "rrms.proclamations.write",
   rrmsOwnersRead: "rrms.owners.read",
   usersManage: "rrms.users.manage",
 };

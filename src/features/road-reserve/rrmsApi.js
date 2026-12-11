@@ -61,6 +61,7 @@ function parcelToUi(parcel) {
       mime: proof.mime_type || proof.mime,
       size: proof.size_bytes || proof.size || 0,
       status: proof.status_stage || proof.status || "",
+      url: proof.url || "",
     }));
   }
   return row;
@@ -329,4 +330,24 @@ export function recalculate(scenarioId) {
 
 export function exportWorkbook(scenarioId) {
   return apiJson(`${root}/scenarios/${scenarioId}/export.xlsx`);
+}
+
+export function listProclamations(scenarioId) {
+  return apiJson(`${root}/scenarios/${scenarioId}/proclamations`);
+}
+
+export function createProclamation(scenarioId, body) {
+  return apiJson(`${root}/scenarios/${scenarioId}/proclamations`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function changeProclamationStatus(proclamationId, body) {
+  return apiJson(`${root}/proclamations/${proclamationId}/status`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }

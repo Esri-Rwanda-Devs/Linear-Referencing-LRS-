@@ -11,13 +11,14 @@ import {
   pointInRing,
 } from "../../cost/utils/corridor";
 import Modal from "./Modal";
+import ProclamationPanel from "./ProclamationPanel";
 import { isUuid } from "../rrmsApi";
 import "./RoadReserve.css";
 import { assetIcons } from "../../../assets";
 const SECTIONS = [
   ["budget", "Project planning"],
   ["register", "Property register"],
-  // ["proclamation", "Proclamation tracking"],
+  ["proclamation", "Proclamation tracking"],
   ["compare", "Compare alignments"],
   ["monitoring", "Monitoring and reports"],
   ["rates", "Rates and rules"],
@@ -1173,6 +1174,8 @@ export default function CostPlan({
     ratesRead: false,
     ratesWrite: false,
     exportReport: false,
+    proclamationsRead: false,
+    proclamationsWrite: false,
     owners: false,
   },
   onOpenProof,
@@ -1571,7 +1574,11 @@ export default function CostPlan({
       <header className="rr-nav">
         <div className="rr-brand">Road Reserve Management System</div>
         <nav className="rr-tabs" aria-label="Road reserve">
-          {SECTIONS.filter(([id]) => id !== "rates" || access.ratesRead).map(([id, label]) => (
+          {SECTIONS.filter(([id]) => {
+            if (id === "rates") return access.ratesRead;
+            if (id === "proclamation") return access.read || access.proclamationsRead;
+            return true;
+          }).map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -2404,7 +2411,7 @@ export default function CostPlan({
                         <td colSpan={11}>
                           {sourceParcels.length
                             ? "No parcel matches this search."
-                            : "Draw an alignment on Map and budget. Its parcels appear here."}
+                            : "No data"}
                         </td>
                       </tr>
                     )}
@@ -3017,6 +3024,18 @@ export default function CostPlan({
         </>
       )}
 
+      {section === "proclamation" && (
+        <ProclamationPanel
+          scenarioId={isUuid(activeId) ? activeId : ""}
+          scenarioLabel={
+            options.find((option) => option.id === activeId)?.label || "Road proclamations"
+          }
+          parcels={sourceParcels}
+          statusOf={statusOf}
+          canWrite={access.proclamationsWrite}
+        />
+      )}
+
       {section === "compare" && (
         <>
           <div className="rr-title">
@@ -3123,10 +3142,7 @@ export default function CostPlan({
         {options.length > 0 && (
               <div className="rr-card">
                 <h3>Side-by-side comparison</h3>
-                <p className="rr-hint">
-                  Lowest value in each row is marked. River crossings are not in
-                  the current layers, so that row stays blank.
-                </p>
+              
                 <table className="rr-table">
                   <thead>
                     <tr>
@@ -3270,18 +3286,16 @@ export default function CostPlan({
               </div>
           </div>
           <section className="rr-page">
-            <p className="rr-hint">
+            {/* <p className="rr-hint">
               Land is priced by location: each parcel uses the maximum reference
               price (RWF per m²) of the village it lies in, times the area
               inside the reserve.
-            </p>
+            </p> */}
             <div className="rr-rates">
               <section className="rr-card">
                 <h3>Land price</h3>
                 <p className="rr-hint">
-                  Village maximum from the land reference prices layer
-                  (land_reference_prices). A parcel with no village price is
-                  flagged and not costed.
+                  Price Calculated per village fixed price on square kilometers
                 </p>
               </section>
               <section className="rr-card">
@@ -3353,7 +3367,7 @@ export default function CostPlan({
                   />
                 </label>
               </section>
-              <section className="rr-card wide">
+              {/* <section className="rr-card wide">
                 <h3>Data sources</h3>
                 <table className="rr-table">
                   <tbody>
@@ -3375,7 +3389,7 @@ export default function CostPlan({
                     </tr>
                   </tbody>
                 </table>
-              </section>
+              </section> */}
             </div>
           </section>
         </>

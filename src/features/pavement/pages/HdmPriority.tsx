@@ -14,6 +14,7 @@ import {
   type HdmRoadResult,
 } from "../lib/hdmApi";
 import { byRoad, surfaceFamily, surfaceOf, wavg, type Section } from "../lib/pavement";
+import { fundingPlan } from "../lib/fundingPlan";
 import { usePolicy } from "../lib/policy";
 import { useNetwork, useSections } from "../lib/useSections";
 import {
@@ -270,18 +271,46 @@ export function HdmPriority() {
   };
 
   const exportSheet = () => {
-    if (!packed) return;
+    if (!packed || !plan) return;
     downloadCsv(
       `hdm4-priority-${data.year ?? "all"}.csv`,
       [
         "Rank", "Funded", "Road", "Name", "Category", "Length km", "PCI", "IRI", "V/C",
-        "PCI urgency", "IRI urgency", "V/C urgency", "Priority", "Measure", "Cost RWF M", "Reasons",
+        "PCI urgency", "IRI urgency", "V/C urgency", "Priority", "Value per RWF M",
+        "Measure", "Cost RWF M", "Reasons",
       ],
       visible.map((r) => [
         r.rank, r.funded ? "yes" : "no", r.route_id, r.route_name, r.category, r.length_km,
         r.pci, r.iri, r.vc, r.score.pci_urgency, r.score.iri_urgency, r.score.vc_urgency,
-        r.score.priority, r.measure_label, r.cost_rwf_m, r.reasons.join(" | "),
+        r.score.priority, r.value_per_rwf ?? "", r.measure_label, r.cost_rwf_m, r.reasons.join(" | "),
       ]),
+    );
+  };
+
+  const exportReport = () => {
+    if (!plan) return;
+    downloadCsv(
+      `hdm4-funding-report-${data.year ?? "all"}.csv`,
+      ["Item", "Value"],
+      [
+        ["Budget (RWF M)", budget],
+        ["Works need (RWF M)", plan.need.toFixed(2)],
+        ["Allocated (RWF M)", plan.costs.reduce((t, line) => t + line.fundedCost, 0).toFixed(2)],
+        ["PCI now", plan.now.pci ?? ""],
+        [`PCI after ${plan.years} years, no capital works`, plan.doNothing.pci ?? ""],
+        [`PCI after ${plan.years} years, funded programme`, plan.withProgramme.pci ?? ""],
+        ["PCI points gained versus no works", plan.pciGain ?? ""],
+        ["Poor km now", plan.now.poorKm],
+        [`Poor km after ${plan.years} years, no capital works`, plan.doNothing.poorKm],
+        [`Poor km after ${plan.years} years, funded programme`, plan.withProgramme.poorKm],
+        ["Poor km avoided", plan.poorKmAvoided],
+        ...plan.costs.flatMap((line) => [
+          [`${line.label} need (RWF M)`, line.cost.toFixed(2)],
+          [`${line.label} allocated (RWF M)`, line.fundedCost.toFixed(2)],
+          [`${line.label} funded km`, line.fundedKm.toFixed(2)],
+        ]),
+        ["Narrative", plan.narrative],
+      ],
     );
   };
 
@@ -301,6 +330,8 @@ export function HdmPriority() {
     ? Math.min(100, (packed.summary.spent_rwf_m / packed.summary.budget_rwf_m) * 100)
     : 0;
   const rateOf = (m: Measure) => (m === "routine" ? 0 : policy.rate[m]);
+  const familyOf = (routeId: string) => allRoads.find((r) => r.route_id === routeId)?.family ?? "asphalt";
+  const plan = packed ? fundingPlan(packed.rows, policy, budget, familyOf) : null;
 
   const colourOf = (s: Section) => {
     const row = byRoute.get(s.routeId);
@@ -317,6 +348,7 @@ export function HdmPriority() {
       <PageHead crumb="HDM-4 priority" title="Budget priority and maintenance">
         <div className="hdm-toolbar">
           <YearSelect data={data} />
+          
           <label className="inline-field hdm-budget">
             Budget (RWF M)
             <input
@@ -347,28 +379,17 @@ export function HdmPriority() {
               Export
             </button>
           </Permit>
+          <Permit permission={PERMISSIONS.pmsExport}>
+            <button type="button" className="btn" disabled={!plan} onClick={exportReport}>
+              Funding report
+            </button>
+          </Permit>
         </div>
       </PageHead>
 
       <DataNotice data={data} />
 
-      {/* <p className="muted-note hdm-lead">
-        HDM-4 style screening ranks roads by PCI, IRI and V/C, suggests works from condition, then packs
-        those works into the budget you type. Changing the amount re-packs the last scores without a new run.
-        {health.data === false && (
-          <>
-            {" "}
-            <strong className="danger">Service offline — FastAPI HDM-4 is not reachable.</strong>
-          </>
-        )}
-        {health.data === true && (
-          <>
-            {" "}
-            <span className="pill">Service online</span>
-          </>
-        )}
-        {traffic.error && <> V/C could not be loaded from traffic layers; ranking uses PCI and IRI only.</>}
-      </p> */}
+
 
       <section className="card hdm-filters" aria-label="Analysis filters">
         <label className="inline-field grow">
@@ -454,6 +475,59 @@ export function HdmPriority() {
               sub={`${fmt(scoredRoads.filter((r) => r.vc != null).length)} with V/C in filter`}
             />
           </section>
+
+          {plan && (
+            <section className="hdm-plan">
+              <section className="card">
+                <h3>Cost estimate and budget</h3>
+                <div className="table-scroll">
+                  <table className="data">
+                    <thead>
+                      <tr>
+                        <th>Treatment</th>
+                        <th className="num">Rate (RWF M/km)</th>
+                        <th className="num">Roads</th>
+                        <th className="num">Need (km)</th>
+                        <th className="num">Need (RWF M)</th>
+                        <th className="num">Funded roads</th>
+                        <th className="num">Allocated (km)</th>
+                        <th className="num">Allocated (RWF M)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {plan.costs.map((line) => (
+                        <tr key={line.measure}>
+                          <td>{line.label}</td>
+                          <td className="num">{fmt(line.rate, 1)}</td>
+                          <td className="num">{fmt(line.roads)}</td>
+                          <td className="num">{fmt(line.lengthKm, 1)}</td>
+                          <td className="num">{fmt(line.cost, 1)}</td>
+                          <td className="num">{fmt(line.fundedRoads)}</td>
+                          <td className="num">{fmt(line.fundedKm, 1)}</td>
+                          <td className="num">{fmt(line.fundedCost, 1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="kpis">
+                <Kpi label="PCI now" value={plan.now.pci == null ? "—" : fmt(plan.now.pci, 1)} sub={`${fmt(plan.now.poorKm, 1)} km below PCI 40`} />
+                <Kpi label={`PCI in ${plan.years} years, no works`} value={plan.doNothing.pci == null ? "—" : fmt(plan.doNothing.pci, 1)} sub={`${fmt(plan.doNothing.poorKm, 1)} poor km`} danger />
+                <Kpi label={`PCI in ${plan.years} years, funded`} value={plan.withProgramme.pci == null ? "—" : fmt(plan.withProgramme.pci, 1)} sub={`${fmt(plan.withProgramme.poorKm, 1)} poor km`} tone={FUNDED} />
+                <Kpi label="Impact of this budget" value={plan.pciGain == null ? "—" : `+${fmt(plan.pciGain, 1)} PCI`} sub={`${fmt(plan.poorKmAvoided, 1)} poor km avoided`} />
+              </section>
+
+              <section className="card">
+                <h3>Funding report</h3>
+                <p>{plan.narrative}</p>
+                <p className="muted-note">
+                  Rank uses condition urgency (PCI, IRI and V/C) and the PCI points gained per RWF million. The impact applies the policy PCI after works, then the yearly loss, for {plan.years} years.
+                </p>
+              </section>
+            </section>
+          )}
 
           <section className="card hdm-usage" aria-label="Budget packing">
             <div className="hdm-usage-head">
@@ -683,64 +757,12 @@ export function HdmPriority() {
         </>
       )}
 
-      {/* <section className="card hdm-formulas">
-        <h3>How everything is calculated</h3>
-        <p className="muted-note">
-          This is programme screening, not a full HDM-4 economic evaluation (no VOC or NPV).
-          Unit costs come from Policy. Routine-only roads are left out of the pack.
-        </p>
-        <div className="hdm-formula-grid">
-          <article>
-            <h4>1. Road values</h4>
-            <p>Each road uses a length-weighted average of its surveyed sections.</p>
-            <code>PCI = Σ (PCI × km) / Σ km</code>
-            <code>IRI = Σ (IRI × km) / Σ km</code>
-            <code>V/C = peak of traffic sections on that route</code>
-          </article>
-          <article>
-            <h4>2. Urgency (0–1)</h4>
-            <p>High PCI is good; high IRI and V/C are bad. Each is mapped onto 0 (no urgency) to 1 (urgent).</p>
-            <code>PCI urgency = (100 − PCI) / 100</code>
-            <code>IRI ≤ 3.5 → 0; 3.5–5.5 ramps 0.35–0.70; above 5.5 ramps to 1</code>
-            <code>V/C &lt; 0.85 → up to 0.40; 0.85–1.0 ramps to 0.80; ≥ 1.0 → 1</code>
-          </article>
-          <article>
-            <h4>3. Priority score</h4>
-            <p>Weighted sum. If a road has no V/C, PCI and IRI weights are scaled to still add to 1.</p>
-            <code>Score = 0.45 × PCI urgency + 0.35 × IRI urgency + 0.20 × V/C urgency</code>
-            <code>Without V/C: 0.56 × PCI urgency + 0.44 × IRI urgency</code>
-          </article>
-          <article>
-            <h4>4. Suggested works</h4>
-            <p>From PCI class (excellent ≥ 90, good ≥ 80, fair ≥ 40, poor ≥ 20), then surfacing family.</p>
-            <code>Excellent / good → routine (not packed)</code>
-            <code>Fair + dressing → reseal · Fair + asphalt → overlay</code>
-            <code>Poor / very poor → rehabilitation</code>
-          </article>
-          <article>
-            <h4>5. Cost</h4>
-            <p>Length times the unit rate on the Policy screen (RWF million per km).</p>
-            <code>Cost = length_km × rate</code>
-            <code>Reseal {policy.rate.reseal} · Overlay {policy.rate.overlay} · Rehab {policy.rate.rehab} M/km</code>
-          </article>
-          <article>
-            <h4>6. Budget pack</h4>
-            <p>Sort by score (then score per RWF). Walk down the list; fund a road if its cost still fits what is left.</p>
-            <code>Amount used = sum of funded costs</code>
-            <code>A road is deferred when cost &gt; remaining budget</code>
-          </article>
-        </div>
-      </section> */}
-
       {!result && !error && (
         <section className="card state">
           <h2>Set a budget and run</h2>
-          <p>
-            Filters limit which roads are scored. The service then ranks them, suggests maintenance, and
-            shows what the typed budget will fund — with the formula for each road.
-          </p>
+          
           <p className="muted-note">
-            {fmt(scoredRoads.length)} roads ready
+            {/* {fmt(scoredRoads.length)} roads ready */}
             {traffic.isLoading ? " · loading V/C…" : ""}.
           </p>
         </section>

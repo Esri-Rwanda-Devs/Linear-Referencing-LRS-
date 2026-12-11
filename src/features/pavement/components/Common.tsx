@@ -30,11 +30,8 @@ export function YearSelect({ data }: { data: Sections }) {
 
 export function Kpi({ label, value, sub, danger, icon, tone, bar, tint }: {
   label: string; value: ReactNode; sub?: ReactNode; danger?: boolean
-  /** Icon in a tinted tile, and the colour of the tile and the bar. */
   icon?: ReactNode; tone?: string
-  /** 0 to 100: fills a thin bar under the figure. */
   bar?: number
-  /** Washes the whole card in the tone colour, to flag a bad figure. */
   tint?: boolean
 }) {
   const style = tone ? ({ '--tone': tone } as React.CSSProperties) : undefined
@@ -51,7 +48,6 @@ export function Kpi({ label, value, sub, danger, icon, tone, bar, tint }: {
   )
 }
 
-/** Shows the load error, or an empty-data notice, above a screen's content. */
 export function DataNotice({ data }: { data: Sections }) {
   if (data.error) return <div className="error-box" role="alert"><strong>Could not load data.</strong> {data.error.message}</div>
   if (!data.loading && data.sections.length === 0) {
@@ -77,7 +73,6 @@ export function CatPill({ cat, text }: { cat: Cat | null; text: string }) {
 
 export const Skeleton = ({ h = 120 }: { h?: number }) => <div className="skeleton" style={{ height: h }} />
 
-/** A small (i) that explains a term on hover, focus or tap. */
 export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   return (
     <span className="infotip" tabIndex={0} role="button" aria-label={label}>
@@ -87,7 +82,6 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
   )
 }
 
-/** Explains how a length-weighted average is worked out. Used wherever an average PCI or IRI is shown. */
 export function WeightedTip() {
   return (
     <InfoTip label="What is a length-weighted average?">
@@ -100,7 +94,6 @@ export function WeightedTip() {
   )
 }
 
-/** Explains how a road gets one status for cracking, rutting or potholes. */
 export function DominantTip() {
   return (
     <InfoTip label="How is a road's cracking, rutting or potholes status worked out?">

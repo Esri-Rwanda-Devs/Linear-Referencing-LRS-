@@ -436,7 +436,17 @@
 .rr-cards input { border: 0; font-weight: 700; width: 100%; padding: 0; background: transparent; color: var(--color-text-strong); }
 .rr-sketch { width: 100%; height: 92px; border-radius: 8px; margin: 8px 0; background: var(--color-surface-muted); }
 .rr-cards footer { display: flex; justify-content: space-between; font-size: 12px; color: var(--color-text-muted); }
-.rr-cards footer b { color: var(--color-text-strong); }
+.rr-proclaim { display: grid; gap: 12px; }
+.rr-proclaim-layout { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 12px; align-items: start; }
+.rr-proclaim-status { display: grid; gap: 8px; margin-top: 12px; }
+.rr-proclaim-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rr-proclaim-history li { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; font-size: 13px; color: var(--color-text); }
+.rr-proclaim-history em { grid-column: 2; font-style: normal; font-size: 12px; color: var(--color-text-muted); }
+.rr-proclaim .rr-table tr { cursor: pointer; }
+.rr-col p { margin: 0 0 4px; font-size: 12px; color: var(--color-text); }
+@media (max-width: 900px) {
+  .rr-proclaim-layout { grid-template-columns: 1fr; }
+}
 .rr-best { color: var(--color-link); font-weight: 750; }
 .rr-compare-bottom { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(260px, 0.9fr); gap: 12px; }
 .rr-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

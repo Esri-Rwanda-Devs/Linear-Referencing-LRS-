@@ -44,6 +44,8 @@ export function useRrmsAccess() {
       ratesRead: can(PERMISSIONS.rrmsRatesRead),
       ratesWrite: can(PERMISSIONS.rrmsRatesWrite),
       exportReport: can(PERMISSIONS.rrmsReportsExport),
+      proclamationsRead: can(PERMISSIONS.rrmsProclamationsRead),
+      proclamationsWrite: can(PERMISSIONS.rrmsProclamationsWrite),
       owners: can(PERMISSIONS.rrmsOwnersRead),
     }),
     [can],

@@ -1842,6 +1842,10 @@ export default function App() {
                 );
               }}
               onOpenProof={async (proof) => {
+                if (proof.url) {
+                  window.open(proof.url, "_blank", "noopener");
+                  return;
+                }
                 const blob = await rrmsApi.downloadProof(proof.id);
                 const url = URL.createObjectURL(blob);
                 window.open(url, "_blank", "noopener");

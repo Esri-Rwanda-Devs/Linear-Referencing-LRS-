@@ -51,6 +51,38 @@ export interface HdmRoadResult {
   funded: boolean;
   score: HdmScore;
   reasons: string[];
+  value_per_rwf?: number;
+}
+
+export interface CostLineDto {
+  measure: HdmRoadResult["measure"];
+  measure_label: string;
+  rate_rwf_m_per_km: number;
+  roads: number;
+  length_km: number;
+  cost_rwf_m: number;
+  funded_roads: number;
+  funded_length_km: number;
+  funded_cost_rwf_m: number;
+}
+
+export interface HdmFundingPlan {
+  costs: CostLineDto[];
+  impact: {
+    years: number;
+    length_km: number;
+    now: { pci: number | null; poor_km: number };
+    do_nothing: { pci: number | null; poor_km: number };
+    with_programme: { pci: number | null; poor_km: number };
+  };
+  report: {
+    title: string;
+    budget_rwf_m: number;
+    works_need_rwf_m: number;
+    allocated_rwf_m: number;
+    unfunded_rwf_m: number;
+    narrative: string;
+  };
 }
 
 export interface HdmPriorityResponse {
@@ -66,6 +98,7 @@ export interface HdmPriorityResponse {
   };
   funded: HdmRoadResult[];
   deferred: HdmRoadResult[];
+  plan?: HdmFundingPlan;
   note: string;
 }
 
@@ -76,7 +109,7 @@ export async function runPriorityAnalysis(
 ): Promise<HdmPriorityResponse> {
   let res: Response;
   try {
-    res = await fetch(`${base()}/api/hdm4/priority`, {
+    res = await fetch(`${base()}/priority`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
